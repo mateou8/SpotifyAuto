@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">BetterAuto</string>
+    <string name="app_name">SpotifyAuto</string>
     <string name="notification_channel">Head unit connection</string>
     <string name="notification_text">Android Auto session active</string>
+    <string name="notification_spotify_display">Spotify car display active · Audio on phone</string>
     <string name="problem_channel">Connection problems</string>
     <string name="problem_version_title">The car uses another Android Auto version</string>
     <string name="problem_version_text">The head unit and BetterAuto could not agree on a protocol version. An update of the head unit or of BetterAuto may be needed.</string>
@@ -221,7 +222,7 @@
     <string name="music_pick_app">Pick a music app in Sources</string>
     <string name="music_fullscreen">Full-screen player</string>
     <string name="music_show_panel">Show library</string>
-    <string name="home_subtitle">Your car screen, your way</string>
+    <string name="home_subtitle">Spotify car display · Music plays on your phone</string>
     <string name="home_connected">Connected</string>
     <string name="home_not_connected">Not connected</string>
     <string name="home_plug_in">Plug the phone into the car with a USB cable</string>
@@ -294,7 +295,7 @@
     <string name="diagnostic_send">Send diagnostic log</string>
     <string name="diagnostic_preparing">Preparing…</string>
     <string name="diagnostic_subject">BetterAuto diagnostic log</string>
-    <string name="phone_settings_title">Car screen</string>
+    <string name="phone_settings_title">Car UI customization</string>
     <string name="phone_settings_hint">Changes show up in the car right away, also while connected.</string>
     <string name="settings_contact_names">Contact names</string>
     <string name="option_first_last">First Last</string>
@@ -331,7 +332,7 @@
     <string name="step_phone_title">Phone and contacts</string>
     <string name="step_phone_text">Recent calls, favorites and contacts on the car screen, and calls answered and controlled from the car. The audio goes through the car\'s Bluetooth.</string>
     <string name="step_phone_text_calls">Contacts and recent calls are ready. On newer Android the calls show in the car only once BetterAuto may manage them: with Shizuku it does that by itself, otherwise run this once from a computer:</string>
-    <string name="phone_settings_card">Home screen, display, music, voice and more</string>
+    <string name="phone_settings_card">Home page elements, clock, temperature and display</string>
     <string name="nav_notifications">Notifications</string>
     <string name="settings_no_apps">No apps yet</string>
     <string name="settings_quiet_mode">Quiet mode (no pop-ups)</string>

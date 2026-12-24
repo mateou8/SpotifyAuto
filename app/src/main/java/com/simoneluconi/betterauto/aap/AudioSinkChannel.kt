@@ -176,6 +176,7 @@ class AudioSinkChannel(
 
     /** Session thread: the answer to our focus requests, or an unsolicited change from the car. */
     fun onFocus(state: AudioFocusStateType) {
+        if (!carriesSound) return
         if (!media) return onGuidanceFocus(state)
         when (state) {
             AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN,

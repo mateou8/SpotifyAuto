@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Launcher preferences, persisted so the car screen comes back exactly as it was left.
@@ -39,6 +40,45 @@ class LauncherSettings private constructor(private val prefs: SharedPreferences)
 
     private val _uiSize = MutableStateFlow(enumOf(KEY_UI_SIZE, UiSize.AUTO))
     val uiSize: StateFlow<UiSize> = _uiSize
+
+    private val _homeScalePercent = MutableStateFlow(loadScalePercent(KEY_HOME_SCALE_PERCENT, KEY_HOME_UI_SIZE))
+    val homeScalePercent: StateFlow<Int> = _homeScalePercent
+
+    private val _drawerScalePercent = MutableStateFlow(loadScalePercent(KEY_DRAWER_SCALE_PERCENT, KEY_DRAWER_UI_SIZE))
+    val drawerScalePercent: StateFlow<Int> = _drawerScalePercent
+
+    private val _separateScaling = MutableStateFlow(
+        prefs.getBoolean(KEY_SEPARATE_SCALING, _homeScalePercent.value != _drawerScalePercent.value),
+    )
+    val separateScaling: StateFlow<Boolean> = _separateScaling
+
+    private val _maxAlbumCover = boolFlow(KEY_MAX_ALBUM_COVER, false)
+    /** When true, makes the album cover fill the full screen height leaving 20 px from edges. */
+    val maxAlbumCover: StateFlow<Boolean> = _maxAlbumCover
+
+    private val _digitalVibrance = MutableStateFlow(
+        prefs.getInt(KEY_DIGITAL_VIBRANCE, DEFAULT_DIGITAL_VIBRANCE).coerceIn(MIN_DIGITAL_VIBRANCE, MAX_DIGITAL_VIBRANCE),
+    )
+    /** Digital vibrance (color saturation) percentage for the car UI (50..200, default 100). */
+    val digitalVibrance: StateFlow<Int> = _digitalVibrance
+
+    private val _carBrightness = MutableStateFlow(
+        prefs.getInt(KEY_CAR_BRIGHTNESS, DEFAULT_CAR_BRIGHTNESS).coerceIn(MIN_CAR_BRIGHTNESS, MAX_CAR_BRIGHTNESS),
+    )
+    /** Software brightness multiplier percentage for the car UI (30..150, default 100). */
+    val carBrightness: StateFlow<Int> = _carBrightness
+
+    private val _lastConnectType = MutableStateFlow(enumOf(KEY_LAST_CONNECT_TYPE, ConnectType.NONE))
+    /** Last connection method used (USB vs Wireless) so opening the phone app opens that connect tab. */
+    val lastConnectType: StateFlow<ConnectType> = _lastConnectType
+
+    private fun loadScalePercent(percentKey: String, legacyEnumKey: String): Int {
+        if (prefs.contains(percentKey)) {
+            return prefs.getInt(percentKey, 100).coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+        }
+        val legacy = enumOf(legacyEnumKey, _uiSize.value)
+        return (legacy.scale * 100.0).roundToInt().coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+    }
 
     private val _videoQuality = MutableStateFlow(enumOf(KEY_VIDEO_QUALITY, VideoQuality.STANDARD))
     /** How much picture goes to the car: read when a connection chooses its video, so a change waits for the next. */
@@ -200,6 +240,68 @@ class LauncherSettings private constructor(private val prefs: SharedPreferences)
     private val _showBell = boolFlow(KEY_SHOW_BELL, true)
     val showBell: StateFlow<Boolean> = _showBell
 
+    // Spotify car home screen element visibility toggles (all on by default)
+    private val _showHomeNextPlaying = boolFlow(KEY_SHOW_HOME_NEXT_PLAYING, true)
+    val showHomeNextPlaying: StateFlow<Boolean> = _showHomeNextPlaying
+
+    private val _showHomeCity = boolFlow(KEY_SHOW_HOME_CITY, true)
+    val showHomeCity: StateFlow<Boolean> = _showHomeCity
+
+    private val _showHomeClock = boolFlow(KEY_SHOW_HOME_CLOCK, true)
+    val showHomeClock: StateFlow<Boolean> = _showHomeClock
+
+    private val _showHomeProgressBar = boolFlow(KEY_SHOW_HOME_PROGRESS_BAR, true)
+    val showHomeProgressBar: StateFlow<Boolean> = _showHomeProgressBar
+
+    private val _showHomeTitle = boolFlow(KEY_SHOW_HOME_TITLE, true)
+    val showHomeTitle: StateFlow<Boolean> = _showHomeTitle
+
+    private val _showHomeArtists = boolFlow(KEY_SHOW_HOME_ARTISTS, true)
+    val showHomeArtists: StateFlow<Boolean> = _showHomeArtists
+
+    private val _showCallOverlay = boolFlow(KEY_SHOW_CALL_OVERLAY, true)
+    val showCallOverlay: StateFlow<Boolean> = _showCallOverlay
+
+    private val _homeArtRoundCorners = boolFlow(KEY_HOME_ART_ROUND_CORNERS, false)
+    /** False for sharp 0 dp corners on the home album cover & map slot, true for rounded 26 dp corners. */
+    val homeArtRoundCorners: StateFlow<Boolean> = _homeArtRoundCorners
+
+    private val _playlistsTileView = boolFlow(KEY_PLAYLISTS_TILE_VIEW, false)
+    /** False for playlist rows list, true for picture tiles with a square Play button. */
+    val playlistsTileView: StateFlow<Boolean> = _playlistsTileView
+
+    private val _mapsEnabled = boolFlow(KEY_MAPS_ENABLED, true)
+    /** Master switch for maps on the car screen; off hides the Maps button and disables map display. */
+    val mapsEnabled: StateFlow<Boolean> = _mapsEnabled
+
+    private val _carBgColor = MutableStateFlow(prefs.getInt(KEY_CAR_BG_COLOR, DEFAULT_CAR_BG_COLOR))
+    val carBgColor: StateFlow<Int> = _carBgColor
+
+    private val _nextPlayingBgColor = MutableStateFlow(prefs.getInt(KEY_NEXT_PLAYING_BG_COLOR, DEFAULT_NEXT_PLAYING_BG_COLOR))
+    val nextPlayingBgColor: StateFlow<Int> = _nextPlayingBgColor
+
+    private val _nextPlayingTextColor = MutableStateFlow(prefs.getInt(KEY_NEXT_PLAYING_TEXT_COLOR, DEFAULT_NEXT_PLAYING_TEXT_COLOR))
+    val nextPlayingTextColor: StateFlow<Int> = _nextPlayingTextColor
+
+    private val _homeMapMode = MutableStateFlow(enumOf(KEY_HOME_MAP_MODE, HomeMapMode.WHEN_NAVIGATING))
+    val homeMapMode: StateFlow<HomeMapMode> = _homeMapMode
+
+    private val _mapAppPackage = MutableStateFlow(prefs.getString(KEY_MAP_APP_PACKAGE, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_MAP_APP_PACKAGE)
+    /** Package name of the map / navigation app mirrored via Shizuku (defaults to Google Maps). */
+    val mapAppPackage: StateFlow<String> = _mapAppPackage
+
+    private val _mapTouchOffsetX = MutableStateFlow(prefs.getInt(KEY_MAP_TOUCH_OFFSET_X, 0).coerceIn(-200, 200))
+    val mapTouchOffsetX: StateFlow<Int> = _mapTouchOffsetX
+
+    private val _mapTouchOffsetY = MutableStateFlow(prefs.getInt(KEY_MAP_TOUCH_OFFSET_Y, 0).coerceIn(-200, 200))
+    val mapTouchOffsetY: StateFlow<Int> = _mapTouchOffsetY
+
+    private val _mapTouchScaleX = MutableStateFlow(prefs.getInt(KEY_MAP_TOUCH_SCALE_X, 100).coerceIn(70, 130))
+    val mapTouchScaleX: StateFlow<Int> = _mapTouchScaleX
+
+    private val _mapTouchScaleY = MutableStateFlow(prefs.getInt(KEY_MAP_TOUCH_SCALE_Y, 100).coerceIn(70, 130))
+    val mapTouchScaleY: StateFlow<Int> = _mapTouchScaleY
+
     // Signal and battery were two settings: each keeps its saved value until the one setting changes both
     private val _showSignal = boolFlow(KEY_SHOW_SIGNAL, true)
     val showSignal: StateFlow<Boolean> = _showSignal
@@ -312,7 +414,7 @@ class LauncherSettings private constructor(private val prefs: SharedPreferences)
 
     fun setFormatRegion(value: FormatRegion) = saveEnum(KEY_FORMAT_REGION, value, _formatRegion)
 
-    private val _autoPlay = MutableStateFlow(prefs.getBoolean(KEY_AUTO_PLAY, true))
+    private val _autoPlay = MutableStateFlow(prefs.getBoolean(KEY_AUTO_PLAY, false))
     val autoPlay: StateFlow<Boolean> = _autoPlay
 
     private val _unknownAudio = boolFlow(KEY_UNKNOWN_AUDIO, false)
@@ -425,6 +527,52 @@ class LauncherSettings private constructor(private val prefs: SharedPreferences)
     fun setDriverSide(value: DriverSide) = saveEnum(KEY_DRIVER_SIDE, value, _driverSide)
 
     fun setUiSize(value: UiSize) = saveEnum(KEY_UI_SIZE, value, _uiSize)
+
+    fun setSeparateScaling(value: Boolean) {
+        _separateScaling.value = value
+        prefs.edit { putBoolean(KEY_SEPARATE_SCALING, value) }
+        if (!value) {
+            setDrawerScalePercent(_homeScalePercent.value)
+        }
+    }
+
+    fun setMaxAlbumCover(value: Boolean) = saveBool(KEY_MAX_ALBUM_COVER, value, _maxAlbumCover)
+
+    fun setDigitalVibrance(percent: Int) {
+        val clamped = percent.coerceIn(MIN_DIGITAL_VIBRANCE, MAX_DIGITAL_VIBRANCE)
+        _digitalVibrance.value = clamped
+        prefs.edit { putInt(KEY_DIGITAL_VIBRANCE, clamped) }
+    }
+
+    fun setCarBrightness(percent: Int) {
+        val clamped = percent.coerceIn(MIN_CAR_BRIGHTNESS, MAX_CAR_BRIGHTNESS)
+        _carBrightness.value = clamped
+        prefs.edit { putInt(KEY_CAR_BRIGHTNESS, clamped) }
+    }
+
+    fun setLastConnectType(type: ConnectType) = saveEnum(KEY_LAST_CONNECT_TYPE, type, _lastConnectType)
+
+    fun setUnifiedScalePercent(value: Int) {
+        val clamped = value.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+        _homeScalePercent.value = clamped
+        _drawerScalePercent.value = clamped
+        prefs.edit {
+            putInt(KEY_HOME_SCALE_PERCENT, clamped)
+            putInt(KEY_DRAWER_SCALE_PERCENT, clamped)
+        }
+    }
+
+    fun setHomeScalePercent(value: Int) {
+        val clamped = value.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+        _homeScalePercent.value = clamped
+        prefs.edit { putInt(KEY_HOME_SCALE_PERCENT, clamped) }
+    }
+
+    fun setDrawerScalePercent(value: Int) {
+        val clamped = value.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+        _drawerScalePercent.value = clamped
+        prefs.edit { putInt(KEY_DRAWER_SCALE_PERCENT, clamped) }
+    }
 
     fun setVideoQuality(value: VideoQuality) = saveEnum(KEY_VIDEO_QUALITY, value, _videoQuality)
 
@@ -544,6 +692,89 @@ class LauncherSettings private constructor(private val prefs: SharedPreferences)
     fun setClockSky(value: Boolean) = saveBool(KEY_CLOCK_SKY, value, _clockSky)
 
     fun setShowBell(value: Boolean) = saveBool(KEY_SHOW_BELL, value, _showBell)
+
+    fun setShowHomeNextPlaying(value: Boolean) = saveBool(KEY_SHOW_HOME_NEXT_PLAYING, value, _showHomeNextPlaying)
+
+    fun setShowHomeCity(value: Boolean) = saveBool(KEY_SHOW_HOME_CITY, value, _showHomeCity)
+
+    fun setShowHomeClock(value: Boolean) = saveBool(KEY_SHOW_HOME_CLOCK, value, _showHomeClock)
+
+    fun setShowHomeProgressBar(value: Boolean) = saveBool(KEY_SHOW_HOME_PROGRESS_BAR, value, _showHomeProgressBar)
+
+    fun setShowHomeTitle(value: Boolean) = saveBool(KEY_SHOW_HOME_TITLE, value, _showHomeTitle)
+
+    fun setShowHomeArtists(value: Boolean) = saveBool(KEY_SHOW_HOME_ARTISTS, value, _showHomeArtists)
+
+    fun setShowCallOverlay(value: Boolean) = saveBool(KEY_SHOW_CALL_OVERLAY, value, _showCallOverlay)
+
+    fun setHomeArtRoundCorners(value: Boolean) = saveBool(KEY_HOME_ART_ROUND_CORNERS, value, _homeArtRoundCorners)
+
+    fun setPlaylistsTileView(value: Boolean) = saveBool(KEY_PLAYLISTS_TILE_VIEW, value, _playlistsTileView)
+
+    fun setMapsEnabled(value: Boolean) = saveBool(KEY_MAPS_ENABLED, value, _mapsEnabled)
+
+    fun setCarBgColor(argb: Int) {
+        val value = if (argb == COLOR_AUTO_SONG) COLOR_AUTO_SONG else (argb or (0xFF shl 24))
+        _carBgColor.value = value
+        prefs.edit { putInt(KEY_CAR_BG_COLOR, value) }
+    }
+
+    fun setNextPlayingBgColor(argb: Int) {
+        val value = if (argb == COLOR_AUTO_SONG) COLOR_AUTO_SONG else (argb or (0xFF shl 24))
+        _nextPlayingBgColor.value = value
+        prefs.edit { putInt(KEY_NEXT_PLAYING_BG_COLOR, value) }
+    }
+
+    fun setNextPlayingTextColor(argb: Int) {
+        val value = if (argb == COLOR_AUTO_SONG) COLOR_AUTO_SONG else (argb or (0xFF shl 24))
+        _nextPlayingTextColor.value = value
+        prefs.edit { putInt(KEY_NEXT_PLAYING_TEXT_COLOR, value) }
+    }
+
+    fun setHomeMapMode(value: HomeMapMode) = saveEnum(KEY_HOME_MAP_MODE, value, _homeMapMode)
+
+    fun setMapAppPackage(packageName: String) {
+        val clean = packageName.trim().ifBlank { DEFAULT_MAP_APP_PACKAGE }
+        _mapAppPackage.value = clean
+        prefs.edit { putString(KEY_MAP_APP_PACKAGE, clean) }
+    }
+
+    fun setMapTouchOffsetX(px: Int) {
+        val clamped = px.coerceIn(-200, 200)
+        _mapTouchOffsetX.value = clamped
+        prefs.edit { putInt(KEY_MAP_TOUCH_OFFSET_X, clamped) }
+    }
+
+    fun setMapTouchOffsetY(px: Int) {
+        val clamped = px.coerceIn(-200, 200)
+        _mapTouchOffsetY.value = clamped
+        prefs.edit { putInt(KEY_MAP_TOUCH_OFFSET_Y, clamped) }
+    }
+
+    fun setMapTouchScaleX(percent: Int) {
+        val clamped = percent.coerceIn(70, 130)
+        _mapTouchScaleX.value = clamped
+        prefs.edit { putInt(KEY_MAP_TOUCH_SCALE_X, clamped) }
+    }
+
+    fun setMapTouchScaleY(percent: Int) {
+        val clamped = percent.coerceIn(70, 130)
+        _mapTouchScaleY.value = clamped
+        prefs.edit { putInt(KEY_MAP_TOUCH_SCALE_Y, clamped) }
+    }
+
+    fun resetMapTouchCalibration() {
+        _mapTouchOffsetX.value = 0
+        _mapTouchOffsetY.value = 0
+        _mapTouchScaleX.value = 100
+        _mapTouchScaleY.value = 100
+        prefs.edit {
+            putInt(KEY_MAP_TOUCH_OFFSET_X, 0)
+            putInt(KEY_MAP_TOUCH_OFFSET_Y, 0)
+            putInt(KEY_MAP_TOUCH_SCALE_X, 100)
+            putInt(KEY_MAP_TOUCH_SCALE_Y, 100)
+        }
+    }
 
     private fun boolFlow(key: String, default: Boolean) = MutableStateFlow(prefs.getBoolean(key, default))
 
@@ -670,7 +901,24 @@ class LauncherSettings private constructor(private val prefs: SharedPreferences)
         private const val KEY_NIGHT_UNTIL = "night_until"
         private const val KEY_BAR = "bar_position"
         private const val KEY_DRIVER_SIDE = "driver_side"
+        const val MIN_SCALE_PERCENT = 70
+        const val MAX_SCALE_PERCENT = 150
         private const val KEY_UI_SIZE = "ui_size"
+        private const val KEY_HOME_UI_SIZE = "spotify_home_ui_size"
+        private const val KEY_DRAWER_UI_SIZE = "spotify_drawer_ui_size"
+        private const val KEY_HOME_SCALE_PERCENT = "spotify_home_scale_percent"
+        private const val KEY_DRAWER_SCALE_PERCENT = "spotify_drawer_scale_percent"
+        private const val KEY_SEPARATE_SCALING = "spotify_separate_scaling"
+        private const val KEY_MAX_ALBUM_COVER = "spotify_max_album_cover"
+        const val MIN_DIGITAL_VIBRANCE = 50
+        const val MAX_DIGITAL_VIBRANCE = 200
+        const val DEFAULT_DIGITAL_VIBRANCE = 100
+        private const val KEY_DIGITAL_VIBRANCE = "spotify_digital_vibrance"
+        const val MIN_CAR_BRIGHTNESS = 30
+        const val MAX_CAR_BRIGHTNESS = 150
+        const val DEFAULT_CAR_BRIGHTNESS = 100
+        private const val KEY_CAR_BRIGHTNESS = "spotify_car_brightness"
+        private const val KEY_LAST_CONNECT_TYPE = "spotify_last_connect_type"
         private const val KEY_VIDEO_QUALITY = "video_quality"
         private const val KEY_CLUSTER_SCREEN = "cluster_screen"
         private const val KEY_HOME_SHAPE = "home_shape"
@@ -717,6 +965,31 @@ class LauncherSettings private constructor(private val prefs: SharedPreferences)
         private const val KEY_CLOCK_SKY = "clock_sky"
 
         private const val KEY_SHOW_BELL = "show_bell"
+        private const val KEY_SHOW_HOME_NEXT_PLAYING = "spotify_home_next_playing"
+        private const val KEY_SHOW_HOME_CITY = "spotify_home_city"
+        private const val KEY_SHOW_HOME_CLOCK = "spotify_home_clock"
+        private const val KEY_SHOW_HOME_PROGRESS_BAR = "spotify_home_progress_bar"
+        private const val KEY_SHOW_HOME_TITLE = "spotify_home_title"
+        private const val KEY_SHOW_HOME_ARTISTS = "spotify_home_artists"
+        private const val KEY_SHOW_CALL_OVERLAY = "spotify_show_call_overlay"
+        private const val KEY_HOME_ART_ROUND_CORNERS = "spotify_home_art_round_corners"
+        private const val KEY_PLAYLISTS_TILE_VIEW = "spotify_playlists_tile_view"
+        private const val KEY_MAPS_ENABLED = "spotify_maps_enabled"
+        /** Sentinel meaning "automatically follow the current song's extracted accent color". */
+        const val COLOR_AUTO_SONG = 0
+        const val DEFAULT_CAR_BG_COLOR = 0xFF000000.toInt()
+        const val DEFAULT_NEXT_PLAYING_BG_COLOR = COLOR_AUTO_SONG
+        const val DEFAULT_NEXT_PLAYING_TEXT_COLOR = COLOR_AUTO_SONG
+        private const val KEY_CAR_BG_COLOR = "spotify_car_bg_color"
+        private const val KEY_NEXT_PLAYING_BG_COLOR = "spotify_next_playing_bg_color"
+        private const val KEY_NEXT_PLAYING_TEXT_COLOR = "spotify_next_playing_text_color"
+        private const val KEY_HOME_MAP_MODE = "spotify_home_map_mode"
+        const val DEFAULT_MAP_APP_PACKAGE = "com.google.android.apps.maps"
+        private const val KEY_MAP_APP_PACKAGE = "spotify_map_app_package"
+        private const val KEY_MAP_TOUCH_OFFSET_X = "spotify_map_touch_offset_x"
+        private const val KEY_MAP_TOUCH_OFFSET_Y = "spotify_map_touch_offset_y"
+        private const val KEY_MAP_TOUCH_SCALE_X = "spotify_map_touch_scale_x"
+        private const val KEY_MAP_TOUCH_SCALE_Y = "spotify_map_touch_scale_y"
         private const val KEY_SHOW_SIGNAL = "show_signal"
         private const val KEY_SHOW_BATTERY = "show_battery"
 

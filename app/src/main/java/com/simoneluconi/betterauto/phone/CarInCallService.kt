@@ -39,5 +39,9 @@ class CarInCallService : InCallService() {
     override fun onCallEndpointChanged(callEndpoint: CallEndpoint) = Calls.onEndpoint(callEndpoint)
 
     @RequiresApi(34)
+    override fun onAvailableCallEndpointsChanged(availableEndpoints: List<CallEndpoint>) =
+        Calls.onAvailableEndpoints(availableEndpoints)
+
+    @RequiresApi(34)
     override fun onMuteStateChanged(isMuted: Boolean) = Calls.onMuted(isMuted)
 }

@@ -195,6 +195,16 @@ class WirelessConnector(private val context: Context) : Closeable {
         }
     }
 
+    /** Drops the Bluetooth RFCOMM link once WiFi TCP is established, leaving WiFi and TCP untouched. */
+    fun dropBluetooth() {
+        val hadBt = bluetooth != null || bootstrap != null
+        bootstrap?.stop()
+        bootstrap = null
+        runCatching { bluetooth?.close() }
+        bluetooth = null
+        if (hadBt) EventLog.log("Wireless: dropped Bluetooth RFCOMM link now that WiFi session is active")
+    }
+
     /** Stops a connection in progress, or tears down the links of a finished one. */
     fun cancel() {
         cancelled = true

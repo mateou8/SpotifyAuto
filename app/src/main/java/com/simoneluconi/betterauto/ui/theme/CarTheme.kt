@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.simoneluconi.betterauto.R
 
+/** Warm amber highlight used for attention notices in the phone app and calibration overlay. */
+val WarningAmber = Color(0xFFF59E0B)
+
 @Immutable
 data class CarColors(
     val bg: Color,
@@ -190,12 +193,45 @@ private fun manrope(weight: Int) = Font(
 
 val Manrope = FontFamily(manrope(500), manrope(600), manrope(700), manrope(800))
 
+private fun archivo(weight: Int, width: Float = 100f) = Font(
+    R.font.archivo_variable,
+    weight = FontWeight(weight),
+    variationSettings = FontVariation.Settings(
+        FontVariation.weight(weight),
+        FontVariation.width(width),
+    ),
+)
+
+/** Standard Archivo variable font (`mateou8/spotify-player`). */
+val Archivo = FontFamily(
+    archivo(300),
+    archivo(400),
+    archivo(500),
+    archivo(600),
+    archivo(700),
+    archivo(800),
+    archivo(900),
+)
+
+/** Condensed Archivo (`wdth = 78`) used for song titles (`#title` in mateou8/spotify-player). */
+val ArchivoTitle = FontFamily(
+    archivo(700, 78f),
+    archivo(800, 78f),
+    archivo(900, 78f),
+)
+
+/** Condensed Archivo (`wdth = 80`) used for digital clocks (`#clock` in mateou8/spotify-player). */
+val ArchivoClock = FontFamily(
+    archivo(700, 80f),
+    archivo(800, 80f),
+)
+
 // The palette changes on every frame of a theme fade or album color change: a tracked local
 // recomposes only what reads it, a static one would recompose the whole launcher each frame
 val LocalCarColors = compositionLocalOf { NightColors }
 
 /** Base text style; sizes are in design units (1 unit = 1 px on a 1280x720 screen). */
-val CarText = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+val CarText = TextStyle(fontFamily = Archivo, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
 
 private const val THEME_FADE_MS = 1400
 

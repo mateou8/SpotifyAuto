@@ -1,10 +1,12 @@
 package com.simoneluconi.betterauto
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -31,7 +35,7 @@ import com.simoneluconi.betterauto.aap.IdentityException
 import com.simoneluconi.betterauto.aap.PhoneIdentity
 import com.simoneluconi.betterauto.ui.CarLabel
 import com.simoneluconi.betterauto.ui.theme.LocalCarColors
-import com.simoneluconi.betterauto.ui.vehicle.WarningAmber
+import com.simoneluconi.betterauto.ui.theme.WarningAmber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,6 +108,27 @@ fun PhoneCertificateSettings() {
     }
     result?.let { CarLabel(it, 14.sp, colors.focus, weight = FontWeight.Bold, maxLines = 4) }
     CarLabel(stringResource(R.string.certificate_hint), 14.sp, colors.text2, maxLines = 4, lineHeight = 19.sp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surface2)
+            .clickable {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(CERTIFICATES_DOWNLOAD_URL)))
+                }
+            }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        CarLabel("Download certificate and private key", 15.sp, colors.focus, weight = FontWeight.Bold, maxLines = 2)
+        CarLabel(
+            "github.com/iscle/android-auto-certificates/tree/main/android-auto/latest",
+            13.sp,
+            colors.text2,
+            maxLines = 2,
+        )
+    }
     PillButton(stringResource(R.string.certificate_import), primary = true) {
         result = null
         picker.launch(arrayOf("*/*"))
@@ -181,3 +206,6 @@ private fun Warning(text: String) = CarLabel(text, 14.sp, WarningAmber, weight =
 
 /** A certificate this close to its end is said to expire soon. */
 private const val EXPIRING_MS = 30L * 24 * 60 * 60 * 1000
+
+private const val CERTIFICATES_DOWNLOAD_URL =
+    "https://github.com/iscle/android-auto-certificates/tree/main/android-auto/latest"

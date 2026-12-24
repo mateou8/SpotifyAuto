@@ -626,10 +626,6 @@ object SettingsCatalog {
         ),
 
         // Advanced
-        ChoiceSetting(
-            "unknown_audio", SettingsCategory.ADVANCED, R.string.settings_unknown_audio, R.string.settings_unknown_audio_desc, onOff,
-            { it.unknownAudio }, LauncherSettings::setUnknownAudio,
-        ),
         // The car's touch: calibrated on its screen, forgotten from the phone (when taps went wrong even there)
         ActionSetting(
             "touch_calibrate", SettingsCategory.ADVANCED, R.string.settings_touch_calibrate, R.string.settings_touch_calibrate_desc,

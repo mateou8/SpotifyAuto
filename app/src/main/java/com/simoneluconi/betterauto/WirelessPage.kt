@@ -1,11 +1,16 @@
 package com.simoneluconi.betterauto
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -43,7 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.simoneluconi.betterauto.audio.ShizukuAudio
 import com.simoneluconi.betterauto.transport.wireless.WirelessAutoConnect
 import com.simoneluconi.betterauto.transport.wireless.WirelessConnector
 import com.simoneluconi.betterauto.transport.wireless.WirelessState
@@ -148,7 +151,7 @@ internal fun WirelessPage(onBack: () -> Unit) {
                 PillButton(stringResource(R.string.wireless_show_all, hidden), primary = false) { showAll = true }
             }
             if (WirelessAutoConnect.supported()) selected?.let { AutoConnectCard(it) { watched = WirelessAutoConnect.watched(context) } }
-            if (missing.isEmpty()) DualWifiCard()
+            RoutineTriggerCard()
         }
 
         // Fixed at the bottom of the screen, however long the list: what is happening, and the button
@@ -167,6 +170,8 @@ internal fun WirelessPage(onBack: () -> Unit) {
                     }
                 } else {
                     PillButton(stringResource(R.string.wireless_connect), primary = true, modifier = Modifier.fillMaxWidth()) {
+                        com.simoneluconi.betterauto.settings.LauncherSettings.get(context)
+                            .setLastConnectType(com.simoneluconi.betterauto.settings.ConnectType.WIRELESS)
                         context.startForegroundService(
                             Intent(context, AapService::class.java).setAction(AapService.ACTION_CONNECT_WIRELESS)
                                 .putExtra(AapService.EXTRA_DEVICE, address)
@@ -221,40 +226,6 @@ private fun AutoConnectCard(address: String, onChange: () -> Unit) {
                 set(false)
             }
             Chip(stringResource(R.string.option_on), selected = on) { if (!on) turnOn() }
-        }
-    }
-}
-
-/**
- * Dual WiFi: the phone keeps its own WiFi (and internet, adb) while on the head unit's. A setting only the
- * shell user can change, so it needs Shizuku: without it the card is there but cannot be switched on.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DualWifiCard() {
-    val colors = LocalCarColors.current
-    val context = LocalContext.current
-    val shizukuChanges by ShizukuAudio.changes.collectAsStateWithLifecycle()
-    val available = remember(shizukuChanges) { ShizukuAudio.state(context) != ShizukuAudio.State.NOT_INSTALLED }
-    var on by remember { mutableStateOf(WirelessConnector.dualWifi(context)) }
-    fun set(value: Boolean) {
-        if (value == on) return
-        on = value
-        WirelessConnector.setDualWifi(context, value)
-        // Now too, not only at the next connection: the phone may already be on the head unit's WiFi
-        thread(name = "dual-wifi") { ShizukuAudio.setDualWifi(context, value) }
-    }
-    Card {
-        CarLabel(stringResource(R.string.wireless_dual_title), 18.sp, colors.text, weight = FontWeight.Bold)
-        CarLabel(stringResource(R.string.wireless_dual_hint), 15.sp, colors.text2, maxLines = 3)
-        if (!available) CarLabel(stringResource(R.string.wireless_dual_needs_shizuku), 15.sp, colors.text2)
-        FlowRow(
-            Modifier.alpha(if (available) 1f else 0.4f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Chip(stringResource(R.string.option_off), selected = !on) { if (available) set(false) }
-            Chip(stringResource(R.string.option_on), selected = on) { if (available) set(true) }
         }
     }
 }
@@ -321,6 +292,35 @@ private fun DeviceRow(device: Paired, chosen: Boolean, auto: Boolean, onClick: (
                 ),
                 14.sp, colors.text2, maxLines = 2,
             )
+        }
+    }
+}
+
+@Composable
+private fun RoutineTriggerCard() {
+    val colors = LocalCarColors.current
+    val context = LocalContext.current
+    val askNotifications = rememberPermissionRequest {
+        AapService.notifyWifiConnected(context)
+    }
+    Card {
+        CarLabel("Auto-drop Bluetooth (Routines)", 18.sp, colors.text, weight = FontWeight.Bold)
+        CarLabel(
+            "When WiFi connects (or if the head unit reconnects over Bluetooth during a session), SpotifyAuto posts a silent notification with text \"${AapService.WIFI_CONNECTED_KEYWORD}\" for 4 s.\n\nIn Samsung Modes & Routines:\nIF: Notification received → SpotifyAuto → keyword \"${AapService.WIFI_CONNECTED_KEYWORD}\"\nTHEN: Disconnect Bluetooth device → your head unit",
+            14.sp,
+            colors.text2,
+            maxLines = 12,
+            lineHeight = 20.sp,
+        )
+        PillButton("Test notification", primary = false) {
+            val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            if (needsPermission) {
+                askNotifications(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+            } else {
+                AapService.notifyWifiConnected(context)
+                Toast.makeText(context, "Sent \"${AapService.WIFI_CONNECTED_KEYWORD}\" notification", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 }

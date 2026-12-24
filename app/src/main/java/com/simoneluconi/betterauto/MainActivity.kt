@@ -5,10 +5,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.simoneluconi.betterauto.map.nav.Trip
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -39,8 +39,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.simoneluconi.betterauto.settings.LauncherSettings
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -59,10 +62,9 @@ import androidx.compose.ui.unit.sp
 import com.simoneluconi.betterauto.audio.CarAudio
 import com.simoneluconi.betterauto.audio.ShizukuAudio
 import com.simoneluconi.betterauto.aap.AapTls
-import com.simoneluconi.betterauto.update.AppUpdater
 import com.simoneluconi.betterauto.ui.CarIcon
 import com.simoneluconi.betterauto.ui.CarIcons
-import com.simoneluconi.betterauto.ui.vehicle.WarningAmber
+import com.simoneluconi.betterauto.ui.theme.WarningAmber
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.edit
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,7 +72,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.simoneluconi.betterauto.ui.CarLabel
-import com.simoneluconi.betterauto.ui.smarthome.SmartHomeCard
 import com.simoneluconi.betterauto.settings.SettingsCategory
 import com.simoneluconi.betterauto.ui.theme.CarTheme
 import com.simoneluconi.betterauto.ui.theme.LocalCarColors
@@ -88,14 +89,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Only when opened: recreated (a rotation) it stays on the page the user is on
         if (savedInstanceState == null) openRequest.value = intent?.getStringExtra(EXTRA_OPEN)
+        ShizukuAudio.init(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // If the app died while connected, the phone may still be muted: put the volume back now
-        CarAudio.init(this)
-        ShizukuAudio.init(this)
         setContent {
             CarTheme(night = isSystemInDarkTheme(), album = null) {
-                var page by rememberSaveable { mutableStateOf(PhonePage.HOME) }
+                val initialPage = remember {
+                    if (openRequest.value == null &&
+                        LauncherSettings.get(this@MainActivity).lastConnectType.value == com.simoneluconi.betterauto.settings.ConnectType.WIRELESS
+                    ) {
+                        PhonePage.WIRELESS
+                    } else {
+                        PhonePage.HOME
+                    }
+                }
+                var page by rememberSaveable { mutableStateOf(initialPage) }
                 val request by openRequest
                 LaunchedEffect(request) {
                     when (request) {
@@ -112,12 +120,14 @@ class MainActivity : ComponentActivity() {
                 when (page) {
                     PhonePage.HOME -> PhoneHome(
                         scroll = homeScroll,
+                        onOpenNavigation = { page = PhonePage.NAVIGATION },
                         onOpenSetup = { page = PhonePage.SETUP },
                         onOpenWireless = { page = PhonePage.WIRELESS },
                         onOpenSettings = { page = PhonePage.SETTINGS },
-                        onOpenSmartHome = { page = PhonePage.SMART_HOME },
+                        onOpenCertificate = { page = PhonePage.ADVANCED },
                         onOpenLicences = { page = PhonePage.LICENCES },
                     )
+                    PhonePage.NAVIGATION -> NavigationPage(onBack = { page = PhonePage.HOME })
                     PhonePage.LICENCES -> LicencesPage(onBack = { page = PhonePage.HOME })
                     PhonePage.SETUP -> SetupPage(onBack = { page = PhonePage.HOME })
                     PhonePage.WIRELESS -> WirelessPage(onBack = { page = PhonePage.HOME })
@@ -132,15 +142,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        AppUpdater.phoneAppVisible = true
-        AppUpdater.phoneAppBack(this)
     }
 
     override fun onPause() {
         super.onPause()
-        AppUpdater.phoneAppVisible = false
-        // An update that waited for the app to leave the screen
-        AppUpdater.afterPhoneApp(this)
     }
 
     companion object {
@@ -151,15 +156,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class PhonePage { HOME, SETUP, WIRELESS, SETTINGS, SMART_HOME, ADVANCED, LICENCES }
+private enum class PhonePage { HOME, NAVIGATION, SETUP, WIRELESS, SETTINGS, SMART_HOME, ADVANCED, LICENCES }
 
 @Composable
 private fun PhoneHome(
     scroll: ScrollState,
+    onOpenNavigation: () -> Unit,
     onOpenSetup: () -> Unit,
     onOpenWireless: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSmartHome: () -> Unit,
+    onOpenCertificate: () -> Unit,
     onOpenLicences: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -180,22 +186,60 @@ private fun PhoneHome(
             CarLabel(stringResource(R.string.home_subtitle), 16.sp, colors.text2, maxLines = 2)
         }
         ConnectionCard()
-        NavigationCard()
+        com.simoneluconi.betterauto.spotify.SpotifyPhoneCard()
+        NavigationCard(onOpenNavigation)
         SetupCard(steps, onOpenSetup)
         WirelessCard(onOpenWireless)
+        CertificateShortcutCard(onOpenCertificate)
         SettingsCard(onOpenSettings)
-        SmartHomeCard(onOpenSmartHome)
 
         PillButton(stringResource(R.string.action_preview), primary = true, modifier = Modifier.fillMaxWidth()) {
             context.startActivity(Intent(context, CarPreviewActivity::class.java))
         }
         LogCard()
-        // Last, quietly: what BetterAuto is built with
         CarLabel(
             stringResource(R.string.licences_title), 15.sp, colors.focus,
             Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenLicences).padding(horizontal = 4.dp, vertical = 6.dp),
             weight = FontWeight.Bold,
         )
+        Column(
+            Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/simoneluconi/BetterAuto")))
+                    }
+                }
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            CarLabel("Original author", 13.sp, colors.text2)
+            CarLabel("github.com/simoneluconi/BetterAuto", 15.sp, colors.focus, weight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun CertificateShortcutCard(onClick: () -> Unit) {
+    val colors = LocalCarColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(colors.surface)
+            .clickable(onClick = onClick)
+            .padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.size(44.dp).background(colors.surface2, CircleShape), contentAlignment = Alignment.Center) {
+            CarIcon(CarIcons.Lock, colors.text2, Modifier.size(22.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            CarLabel(stringResource(R.string.settings_certificate_title), 18.sp, colors.text, weight = FontWeight.Bold)
+            CarLabel("Import TLS certificate for your head unit", 15.sp, colors.text2, maxLines = 2)
+        }
+        CarIcon(CarIcons.Chevron, colors.text2, Modifier.size(22.dp))
     }
 }
 
@@ -284,38 +328,51 @@ private fun ConnectionCard() {
     }
 }
 
-/** The trip: where the car is going and how many stops, or a word on planning one; opens the trip page. */
+/** Opens the Navigation page: Shizuku pairing, map application, map mode, and touch calibration. */
 @Composable
-private fun NavigationCard() {
+private fun NavigationCard(onClick: () -> Unit) {
     val colors = LocalCarColors.current
     val context = LocalContext.current
-    LaunchedEffect(Unit) { Trip.init(context) }
-    val places by Trip.places.collectAsStateWithLifecycle()
+    val settings = remember { LauncherSettings.get(context) }
+    val mapsEnabled by settings.mapsEnabled.collectAsStateWithLifecycle()
+    val mapPkg by settings.mapAppPackage.collectAsStateWithLifecycle()
+    val shizukuChanges by ShizukuAudio.changes.collectAsStateWithLifecycle()
+    var resumes by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumes++
+        onPauseOrDispose { }
+    }
+    val shizukuState = remember(shizukuChanges, resumes) { ShizukuAudio.state(context) }
+    val shizukuReady = mapsEnabled && shizukuState == ShizukuAudio.State.READY
+    val mapLabel = remember(context, mapPkg) {
+        runCatching {
+            val info = context.packageManager.getApplicationInfo(mapPkg, 0)
+            context.packageManager.getApplicationLabel(info).toString()
+        }.getOrDefault("Maps")
+    }
+    val statusText = when {
+        !mapsEnabled -> "Maps disabled on car screen"
+        shizukuState == ShizukuAudio.State.READY -> "$mapLabel · Shizuku ready"
+        shizukuState == ShizukuAudio.State.NOT_ALLOWED -> "$mapLabel · Allow Shizuku"
+        shizukuState == ShizukuAudio.State.NOT_RUNNING -> "$mapLabel · Start Shizuku"
+        else -> "$mapLabel · Pair Shizuku"
+    }
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(colors.surface)
-            .clickable { context.startActivity(Intent(context, DestinationActivity::class.java)) }
+            .clickable(onClick = onClick)
             .padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.size(44.dp).background(if (places.isEmpty()) colors.surface2 else colors.focus, CircleShape), contentAlignment = Alignment.Center) {
-            CarIcon(CarIcons.Map, if (places.isEmpty()) colors.text2 else Color.White, Modifier.size(22.dp))
+        Box(Modifier.size(44.dp).background(if (shizukuReady) colors.focus else colors.surface2, CircleShape), contentAlignment = Alignment.Center) {
+            CarIcon(CarIcons.Map, if (shizukuReady) Color.White else colors.text2, Modifier.size(22.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             CarLabel(stringResource(R.string.nav_card_title), 18.sp, colors.text, weight = FontWeight.Bold)
-            val text = if (places.isEmpty()) {
-                stringResource(R.string.nav_card_none)
-            } else {
-                val stops = places.size - 1
-                listOfNotNull(
-                    stringResource(R.string.nav_card_trip, places.last().name),
-                    if (stops > 0) pluralStringResource(R.plurals.nav_card_stops, stops, stops) else null,
-                ).joinToString(" · ")
-            }
-            CarLabel(text, 15.sp, colors.text2, maxLines = 3)
+            CarLabel(statusText, 15.sp, colors.text2, maxLines = 2)
         }
         CarIcon(CarIcons.Chevron, colors.text2, Modifier.size(22.dp))
     }

@@ -18,6 +18,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import com.simoneluconi.betterauto.EventLog
 import com.simoneluconi.betterauto.audio.CarAudio
+import com.simoneluconi.betterauto.audio.ShizukuAudio
 import com.simoneluconi.betterauto.car.CarMotionState
 import com.simoneluconi.betterauto.car.CarState
 import com.simoneluconi.betterauto.car.TouchArea
@@ -32,7 +33,7 @@ import com.simoneluconi.betterauto.phone.CallAccess
 import com.simoneluconi.betterauto.phone.CallPhase
 import com.simoneluconi.betterauto.phone.Calls
 import com.simoneluconi.betterauto.settings.LauncherSettings
-import com.simoneluconi.betterauto.voice.VoiceAssistant
+import com.simoneluconi.betterauto.transport.wireless.WirelessConnector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -100,8 +101,7 @@ class Projection(override val context: Context) : CarScreen {
             LauncherSettings.get(context).onSessionStart()
             offerCalibration()
             NowPlaying.acquire(context) // released by stop(), which checks for a presentation
-            CarNotifications.acquire(context)
-            // Before a call comes: without it newer Android never shows us the calls
+            // Grants MANAGE_ONGOING_CALLS via Shizuku so headless CarInCallService can keep call audio off Orllo
             Thread({ CallAccess.ensure(context) }, "BetterAuto-calls").start()
             EventLog.log("Projection started: ${width}x$height @ $densityDpi dpi")
         } catch (e: Exception) {
@@ -160,7 +160,6 @@ class Projection(override val context: Context) : CarScreen {
         if (active === this) active = null
         if (presentation != null) {
             NowPlaying.release()
-            CarNotifications.release()
         }
         presentation?.dismiss()
         presentation = null
@@ -382,24 +381,6 @@ class Projection(override val context: Context) : CarScreen {
             // A short press changes track, holding runs through it (decided on release)
             KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
                 if (down) KeyScrub.press(forward = keyCode == KeyEvent.KEYCODE_MEDIA_NEXT) else KeyScrub.release()
-                return@post
-            }
-            // Steering wheel voice button
-            KeyEvent.KEYCODE_SEARCH, KeyEvent.KEYCODE_VOICE_ASSIST, KeyEvent.KEYCODE_ASSIST -> {
-                if (down) VoiceAssistant.toggle(context)
-                return@post
-            }
-            // Steering wheel phone buttons: answer a ringing call, hang up or decline
-            KeyEvent.KEYCODE_CALL -> if (Calls.current.value?.phase == CallPhase.RINGING) {
-                if (down) Calls.answer()
-                return@post
-            }
-            KeyEvent.KEYCODE_ENDCALL -> if (Calls.current.value != null) {
-                if (down) Calls.end()
-                return@post
-            }
-            KeyCode.KEYCODE_TEL_VALUE -> {
-                if (down) Calls.phoneKey(context, phoneKeyHandlesCalls)
                 return@post
             }
         }

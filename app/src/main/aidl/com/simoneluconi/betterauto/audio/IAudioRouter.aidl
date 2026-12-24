@@ -109,6 +109,12 @@ interface IAudioRouter {
     String installUpdate(in ParcelFileDescriptor apk, long size, int userId) = 22;
 
     /**
+     * Disconnects ONLY Bluetooth audio profiles (HFP calls, A2DP media, LE Audio) from [address]
+     * without changing Android's saved profile toggles or dropping the wireless Android Auto link.
+     */
+    boolean disconnectBluetoothAudio(String address) = 23;
+
+    /**
      * Stops every route and ends the process. Called by Shizuku when the app unbinds for good (fixed transaction
      * id from the Shizuku API), and by the app to end its own shell process (ShizukuShellProcess).
      */

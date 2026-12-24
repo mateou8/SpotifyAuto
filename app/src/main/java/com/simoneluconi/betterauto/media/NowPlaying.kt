@@ -40,6 +40,7 @@ import androidx.media3.session.SessionToken
 import androidx.palette.graphics.Palette
 import com.simoneluconi.betterauto.EventLog
 import com.simoneluconi.betterauto.settings.LauncherSettings
+import com.simoneluconi.betterauto.ui.spotify.SongAccentExtractor
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CoroutineScope
@@ -141,6 +142,49 @@ object NowPlaying {
     private var attachedToken: MediaSession.Token? = null
     private var generation = 0
 
+    // After Spotify closes (its session disappears), stay on the standby clock and ignore any
+    // zombie PAUSED/STOPPED session that Android/Spotify resurrects ~2 s later until playback starts again
+    private var awaitingPlaybackAfterClose = false
+
+    // Passive callbacks on all current Spotify PlatformControllers (even stopped/paused/empty ones).
+    // Android does NOT re-fire OnActiveSessionsChangedListener when an existing session transitions
+    // from PAUSED/STOPPED/NONE -> PLAYING, so watching them passively guarantees instant wakeup
+    // without ever binding to or restarting Spotify's process.
+    private val watchedSessions = LinkedHashMap<MediaSession.Token, PlatformController>()
+    private var idlePollRunning = false
+    private const val IDLE_POLL_MS = 2_000L
+    private val idlePoll = object : Runnable {
+        override fun run() {
+            if (!idlePollRunning) return
+            val msm = sessionManager
+            if (msm == null || attachedToken != null) {
+                idlePollRunning = false
+                return
+            }
+            onSessionsChanged(activeSessions(msm))
+            if (idlePollRunning && sessionManager != null && attachedToken == null) {
+                main.postDelayed(this, IDLE_POLL_MS)
+            } else {
+                idlePollRunning = false
+            }
+        }
+    }
+
+    private val watchCallback = object : PlatformController.Callback() {
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            val s = state?.state
+            if (attachedToken == null || s == PlaybackState.STATE_STOPPED || s == PlaybackState.STATE_NONE || s == PlaybackState.STATE_ERROR) {
+                refresh()
+            }
+        }
+
+        override fun onMetadataChanged(metadata: PlatformMetadata?) {
+            if (attachedToken == null) refresh()
+        }
+
+        override fun onSessionDestroyed() = refresh()
+    }
+
     // A play asked while no controller was connected yet (the auto-play right after the car connects):
     // carried out by the controller that connects next, if soon enough
     private var resumeAskedAt = 0L
@@ -167,6 +211,17 @@ object NowPlaying {
     private var artKey: Any? = null
     private var artImage: ImageBitmap? = null
     private var accent: Color? = null
+    private var artGeneration = 0
+    private var missingArtClearPending = false
+    private const val MISSING_ART_CLEAR_MS = 2_500L
+    private val clearMissingArt = Runnable {
+        missingArtClearPending = false
+        artGeneration++
+        artKey = null
+        artImage = null
+        accent = null
+        publish()
+    }
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { onSessionsChanged(it) }
 
@@ -195,10 +250,13 @@ object NowPlaying {
     fun release() {
         users = (users - 1).coerceAtLeast(0)
         if (users > 0) return
+        stopIdlePoll()
+        clearWatchedSessions()
         sessionManager?.removeOnActiveSessionsChangedListener(sessionsListener)
         sessionManager = null
         releaseStarter()
         attach(null)
+        awaitingPlaybackAfterClose = false
     }
 
     fun playPause() {
@@ -206,7 +264,11 @@ object NowPlaying {
         if (c.isPlaying) c.pause() else c.play()
     }
 
-    fun next() = controller?.seekToNext()
+    fun next() {
+        val c = controller
+        if (com.simoneluconi.betterauto.spotify.SpotifyRepository.playEditedNextIfNeeded(onFallbackSkip = { c?.seekToNext() })) return
+        c?.seekToNext()
+    }
 
     /**
      * The one control callable from any thread: a disconnect pauses before the phone volume comes back.
@@ -231,7 +293,15 @@ object NowPlaying {
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
     }
 
-    /** Resumes the current player, or starts the most recently used music app if none is active. */
+    const val SPOTIFY_PACKAGE = "com.spotify.music"
+    private val SPOTIFY_PACKAGES = setOf("com.spotify.music", "com.spotify.lite")
+
+    /** Elapsed-realtime timestamp of the last Previous press (used by UI track-swap animation direction). */
+    @Volatile
+    var lastPreviousAtMs: Long = 0L
+        private set
+
+    /** Resumes Spotify, or starts it if no session is active yet. */
     fun resume() {
         val c = controller
         if (c != null) {
@@ -241,10 +311,14 @@ object NowPlaying {
         resumeAskedAt = SystemClock.elapsedRealtime()
         // A controller still connecting plays once it is there; reattaching now would only start it over
         if (attachedToken != null) return
-        LauncherSettings.get(appContext).recentApps.value.firstOrNull()?.let { open(it) }
+        open(SPOTIFY_PACKAGE)
     }
 
-    fun previous() = controller?.seekToPrevious()
+    fun previous() {
+        lastPreviousAtMs = SystemClock.elapsedRealtime()
+        com.simoneluconi.betterauto.spotify.SpotifyRepository.onPreviousPressed()
+        controller?.seekToPrevious()
+    }
 
     /** Standard shuffle when the player supports it, otherwise the player's own "shuffle" button. */
     fun toggleShuffle() {
@@ -316,6 +390,7 @@ object NowPlaying {
      * ignores when it comes from another app, but not from the system: that one goes to the last player.
      */
     fun open(packageName: String) {
+        awaitingPlaybackAfterClose = false
         val settings = LauncherSettings.get(appContext)
         val wasLast = settings.recentApps.value.firstOrNull() == packageName
         settings.markRecent(packageName)
@@ -385,12 +460,16 @@ object NowPlaying {
             // the music never came. Its last queue comes back with the play key, as for a headset's (Media3's playback
             // resumption, which Android Auto uses too). The connection is held all the same
             if (browser.currentTimeline.isEmpty) {
+                releaseStarter()
                 done("has nothing loaded")
                 return@addListener
             }
             EventLog.log("Now playing: starting $packageName through its media browser")
             browser.prepare()
             browser.play()
+            // Release the MediaBrowser binding shortly after triggering playback so Android never
+            // auto-restarts Spotify via BIND_AUTO_CREATE when the user closes Spotify!
+            main.postDelayed({ if (starter === future) releaseStarter() }, 1_500L)
             done(null)
         }, ContextCompat.getMainExecutor(appContext))
     }
@@ -427,14 +506,84 @@ object NowPlaying {
 
     private fun listenerComponent() = ComponentName(appContext, MediaListenerService::class.java)
 
+    private fun startIdlePoll() {
+        if (idlePollRunning || sessionManager == null || attachedToken != null) return
+        idlePollRunning = true
+        main.postDelayed(idlePoll, IDLE_POLL_MS)
+    }
+
+    private fun stopIdlePoll() {
+        idlePollRunning = false
+        main.removeCallbacks(idlePoll)
+    }
+
+    private fun syncWatchedSpotifySessions(sessions: List<PlatformController>) {
+        val current = LinkedHashMap<MediaSession.Token, PlatformController>()
+        for (s in sessions) {
+            if (s.packageName in SPOTIFY_PACKAGES) {
+                current[s.sessionToken] = s
+            }
+        }
+        val iter = watchedSessions.entries.iterator()
+        while (iter.hasNext()) {
+            val (token, ctrl) = iter.next()
+            if (token !in current) {
+                runCatching { ctrl.unregisterCallback(watchCallback) }
+                iter.remove()
+            }
+        }
+        for ((token, ctrl) in current) {
+            if (token !in watchedSessions) {
+                runCatching { ctrl.registerCallback(watchCallback, main) }
+                watchedSessions[token] = ctrl
+            }
+        }
+    }
+
+    private fun clearWatchedSessions() {
+        for (ctrl in watchedSessions.values) {
+            runCatching { ctrl.unregisterCallback(watchCallback) }
+        }
+        watchedSessions.clear()
+    }
+
+    private fun isActiveSpotifySession(session: PlatformController): Boolean {
+        val state = session.playbackState?.state ?: return false
+        val isActivelyPlaying = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+        if (awaitingPlaybackAfterClose && !isActivelyPlaying) return false
+        val activeState = when (state) {
+            PlaybackState.STATE_PLAYING,
+            PlaybackState.STATE_PAUSED,
+            PlaybackState.STATE_BUFFERING,
+            PlaybackState.STATE_FAST_FORWARDING,
+            PlaybackState.STATE_REWINDING,
+            PlaybackState.STATE_SKIPPING_TO_NEXT,
+            PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
+            PlaybackState.STATE_CONNECTING,
+            -> true
+            else -> false
+        }
+        if (!activeState) return false
+        if (isActivelyPlaying) {
+            awaitingPlaybackAfterClose = false
+            return true
+        }
+        // Ignore ghost/resurrected background Spotify sessions that have no track loaded
+        val meta = runCatching { session.metadata }.getOrNull() ?: return false
+        val title = meta.getText(PlatformMetadata.METADATA_KEY_TITLE).text()
+            ?: meta.getText(PlatformMetadata.METADATA_KEY_DISPLAY_TITLE).text()
+        return title != null
+    }
+
     private fun onSessionsChanged(sessions: List<PlatformController>?) {
-        val list = sessions.orEmpty()
-        // Paused, only a music app's: chat apps leave sessions behind (a voice message heard), and one of those
-        // took the card as "Unknown title" with the music app closed. Anything playing is followed
-        val musicApps = MediaApps.installed(appContext).toSet()
+        val all = sessions.orEmpty()
+        syncWatchedSpotifySessions(all)
+        val list = all.filter { it.packageName in SPOTIFY_PACKAGES && isActiveSpotifySession(it) }
+        // Spotify-only display: ignore all non-Spotify sessions and dead/stopped Spotify sessions
         val best = list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-            ?: list.firstOrNull { it.packageName in musicApps }
+            ?: list.firstOrNull()
         if (best?.sessionToken == attachedToken) {
+            if (best == null) startIdlePoll() else stopIdlePoll()
             publish()
             return
         }
@@ -453,12 +602,24 @@ object NowPlaying {
         runCatching { followed?.unregisterCallback(systemCallback) }
         followed = session
         runCatching { session?.registerCallback(systemCallback, main) }
-        // Another app followed now: the one we started needn't be held any more
-        if (session != null && starterPackage != null && session.packageName != starterPackage) releaseStarter()
+        // Release any MediaBrowser starter binding when detaching or switching apps so Android
+        // cannot resurrect a closed Spotify process via a dangling BIND_AUTO_CREATE connection
         if (session == null) {
-            publish()
+            if (_track.value != null) awaitingPlaybackAfterClose = true
+            releaseStarter()
+            resumeAskedAt = 0L
+            main.removeCallbacks(clearMissingArt)
+            missingArtClearPending = false
+            artGeneration++
+            artKey = null
+            artImage = null
+            accent = null
+            _track.value = null
+            startIdlePoll()
             return
         }
+        stopIdlePoll()
+        if (starterPackage != null && session.packageName != starterPackage) releaseStarter()
         val expected = generation
         val tokenFuture = SessionToken.createSessionToken(appContext, session.sessionToken)
         tokenFuture.addListener({
@@ -507,6 +668,11 @@ object NowPlaying {
         val metadata = if (own.title.text() == null && own.displayTitle.text() == null) systemMetadata() ?: own else own
         val playing = c.isPlaying
         val buffering = !playing && c.playWhenReady && c.playbackState == Player.STATE_BUFFERING
+        val titleText = metadata.title.text() ?: metadata.displayTitle.text()
+        if (!playing && !buffering && (c.playbackState == Player.STATE_IDLE || c.playbackState == Player.STATE_ENDED || titleText == null)) {
+            _track.value = null
+            return
+        }
         updateArt(metadata)
         val app = MediaApps.info(appContext, packageName)
         if (playing) LauncherSettings.get(appContext).markRecent(packageName)
@@ -527,7 +693,7 @@ object NowPlaying {
             artist = metadata.artist.text() ?: metadata.albumArtist.text() ?: metadata.subtitle.text() ?: "",
             album = metadata.albumTitle.text() ?: "",
             art = artImage,
-            accent = if (artKey != null) accent else null,
+            accent = if (artImage != null) accent else null,
             durationMs = (c.duration.takeIf { it != C.TIME_UNSET } ?: metadata.durationMs ?: 0L).coerceAtLeast(0),
             positionMs = c.currentPosition.coerceAtLeast(0),
             positionUpdatedAt = SystemClock.elapsedRealtime(),
@@ -619,9 +785,18 @@ object NowPlaying {
     private var systemArtKey: String? = null
     private var systemArt: ByteArray? = null
 
-    /** Android's session of the player changed song: matters when the Media3 one has no title to tell. */
+    /** Android's session of the player changed song, stopped, or closed. */
     private val systemCallback = object : PlatformController.Callback() {
         override fun onMetadataChanged(metadata: PlatformMetadata?) = publish()
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            val s = state?.state
+            if (s == PlaybackState.STATE_STOPPED || s == PlaybackState.STATE_NONE || s == PlaybackState.STATE_ERROR) {
+                refresh()
+            } else {
+                publish()
+            }
+        }
+        override fun onSessionDestroyed() = refresh()
     }
 
     /** The system's session of the app followed, for the log. */
@@ -720,28 +895,39 @@ object NowPlaying {
 
     /**
      * Album art and accent color, computed once per artwork the player sends, off the main thread.
-     * Covers of thousands of pixels from local players are brought down to a size the screen can use.
+     * Keeps the previous cover visible while the new cover arrives or decodes so track changes
+     * and skips never flash a blank album box.
      */
     private fun updateArt(metadata: MediaMetadata) {
         val data = metadata.artworkData
         val uri = metadata.artworkUri
         val key: Any? = data ?: uri
+        if (key == null) {
+            // Spotify often emits a brief null-artwork frame between tracks or on skip;
+            // keep the current cover until the new one arrives, clearing only if none shows up.
+            if (artImage != null && !missingArtClearPending) {
+                missingArtClearPending = true
+                main.postDelayed(clearMissingArt, MISSING_ART_CLEAR_MS)
+            }
+            return
+        }
+        if (missingArtClearPending) {
+            main.removeCallbacks(clearMissingArt)
+            missingArtClearPending = false
+        }
         // Bytes by content: Spotify sends a new copy of the same cover with every update, and taken as a new one
         // the cover went blank and back, on the screen and in the car, several times a second
         val old = artKey
-        if (key === old || (key != null && key == old) || (key is ByteArray && old is ByteArray && key.contentEquals(old))) return
+        if (key === old || (key == old) || (key is ByteArray && old is ByteArray && key.contentEquals(old))) return
         artKey = key
-        artImage = null
-        accent = null
-        if (key == null) return
+        val expectedGen = ++artGeneration
         scope.launch {
             val (image, color) = withContext(Dispatchers.Default) {
                 val bitmap = Artwork.decode(appContext, data, uri, ART_PX)
-                val swatch = bitmap?.let { Palette.from(it).maximumColorCount(16).generate() }
-                    ?.let { it.vibrantSwatch ?: it.dominantSwatch }
-                bitmap?.asImageBitmap() to swatch?.rgb?.let { Color(it) }
+                val accentColor = bitmap?.let { SongAccentExtractor.extractFromBitmap(it) }
+                bitmap?.asImageBitmap() to accentColor
             }
-            if (artKey !== key) return@launch
+            if (artGeneration != expectedGen) return@launch
             artImage = image
             accent = color
             publish()

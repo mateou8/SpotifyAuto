@@ -209,6 +209,19 @@ object ShizukuAudio {
         } == true
 
     /**
+     * Disconnects ONLY Bluetooth audio profiles (HFP Calls + A2DP Media + LE Audio) from [address]
+     * via Shizuku so NO call or media audio routes to the head unit over Bluetooth while keeping
+     * Wireless Android Auto over WiFi alive and leaving Android's saved Bluetooth toggles untouched.
+     */
+    fun disconnectBluetoothAudio(context: Context, address: String): Boolean =
+        state(context) == State.READY && withService(context) { service ->
+            val ok = service.disconnectBluetoothAudio(address)
+            val status = runCatching { service.status() }.getOrDefault("?")
+            EventLog.log("Bluetooth: $status")
+            ok
+        } == true
+
+    /**
      * Runs [block] on the shell service, binding it for the call only, without touching an audio routing
      * that may be running; null when it does not come up or the call fails.
      *

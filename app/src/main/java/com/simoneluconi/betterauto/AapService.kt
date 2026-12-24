@@ -6,6 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -19,6 +23,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.simoneluconi.betterauto.aap.AapSession
@@ -29,10 +34,8 @@ import com.simoneluconi.betterauto.audio.ShizukuAudio
 import com.simoneluconi.betterauto.media.NowPlaying
 import com.simoneluconi.betterauto.car.CarState
 import com.simoneluconi.betterauto.car.VehicleData
-import com.simoneluconi.betterauto.exlap.ExlapSettings
 import com.simoneluconi.betterauto.projection.PhoneAppDisplay
 import com.simoneluconi.betterauto.projection.Projection
-import com.simoneluconi.betterauto.smarthome.SmartHome
 import com.simoneluconi.betterauto.transport.TcpTransport
 import com.simoneluconi.betterauto.transport.Transport
 import com.simoneluconi.betterauto.transport.UsbAccessoryTransport
@@ -40,8 +43,6 @@ import com.simoneluconi.betterauto.transport.wireless.WirelessConnector
 import com.simoneluconi.betterauto.transport.wireless.WirelessResume
 import com.simoneluconi.betterauto.transport.wireless.WirelessState
 import com.simoneluconi.betterauto.transport.wireless.WirelessStep
-import com.simoneluconi.betterauto.update.AppUpdater
-import com.simoneluconi.betterauto.voice.Speech
 import java.io.IOException
 import java.net.ServerSocket
 import kotlin.concurrent.thread
@@ -68,6 +69,9 @@ class AapService : Service() {
     private var wirelessLink: WirelessConnector? = null
     private var wirelessDevice: String? = null
     private var wirelessSince = 0L
+    private var wifiBluetoothBlocker: BroadcastReceiver? = null
+    @Volatile
+    private var lastBtBlockDropMs = 0L
     /** Tries left before giving up: a dongle often drops the first session while it sets up the car. */
     private var retriesLeft = MAX_RETRIES
     /** When the head unit first answered without being ready, in this run of tries (0 = it hasn't). */
@@ -94,38 +98,23 @@ class AapService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
-        // Media sessions are needed by audio (auto-play, pause on disconnect) before the screen is up
+        // Follow Spotify's media session while connected; audio stays on the phone (no capture/Shizuku)
         NowPlaying.acquire(this)
-        CarAudio.init(this)
-        // The car's vendor channel reads the Exlap switch and credentials from here
-        ExlapSettings.get(this)
-        // Smart home follows the session by itself (states, arrival buttons)
-        SmartHome.init(this)
-        // Arrival buttons may need the phone's location while the car screen runs: only with the permission
+        // Optional location type for local city & weather while the car screen runs
         if (hasLocationPermission()) foregroundTypes = foregroundTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        // Voice commands: the phone's speech service takes the car's microphone only from an app allowed to record
-        // now, which in the background means a microphone service
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            foregroundTypes = foregroundTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        }
-        ShizukuAudio.init(this)
-        CarAudio.onProjectionChanged = { main.post { refreshNotification() } }
-        CarAudio.onAudioOnPhone = { onPhone -> main.post { if (onPhone) showAudioOnPhone(this) else cancelAudioProblem(this) } }
-        CarAudio.onCopyHearsNothing = { hears, player -> main.post { if (hears) cancelAudioProblem(this) else showCopyHearsNothing(this, player) } }
         val filter = IntentFilter(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
         ContextCompat.registerReceiver(this, detached, filter, ContextCompat.RECEIVER_EXPORTED)
     }
 
     /**
-     * Location and the microphone are extras that can be refused (permission just revoked, a start from the
-     * background): without the one refused, the session still runs.
+     * Location is an extra that can be refused (permission just revoked, a start from the
+     * background): without it, the session still runs.
      */
     private fun startForegroundDroppingRefused() {
-        for (optional in listOf(0, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)) {
+        for (optional in listOf(0, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)) {
             if (optional != 0 && foregroundTypes and optional == 0) continue
             foregroundTypes = foregroundTypes and optional.inv()
-            if (optional == ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) EventLog.log("Microphone for voice commands not allowed in the background service")
-            if (optional == ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) EventLog.log("Location for the arrival buttons not allowed in the background service")
+            if (optional == ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) EventLog.log("Location for weather not allowed in the background service")
             try {
                 startForeground(NOTIFICATION_ID, buildNotification(), foregroundTypes)
                 return
@@ -266,6 +255,11 @@ class AapService : Service() {
             if (session == null) stopSelf()
             return
         }
+        // Never open a Bluetooth connection to the head unit while already connected to it over WiFi
+        if (session != null && link == Link.NETWORK && wirelessDevice.equals(address, ignoreCase = true)) {
+            EventLog.log("Wireless: already connected over WiFi, skipping Bluetooth connect")
+            return
+        }
         // A second tap while it is on its way must not start over: that would cancel the attempt
         if (connecting != null && connectingTo == address) return
         connecting?.cancel()
@@ -376,13 +370,27 @@ class AapService : Service() {
         }
         EventLog.status = label
         link = newLink
+        com.simoneluconi.betterauto.settings.LauncherSettings.get(this).setLastConnectType(
+            if (newLink == Link.NETWORK) com.simoneluconi.betterauto.settings.ConnectType.WIRELESS
+            else com.simoneluconi.betterauto.settings.ConnectType.USB,
+        )
         val newSession = AapSession(
             transport, tls, Projection(this),
             onEstablished = {
                 main.post {
                     establishedSession = session
                     cancelProblem(this)
-                    if (link == Link.NETWORK) wirelessDevice?.let { WirelessResume.running(this, it) }
+                    if (link == Link.NETWORK) {
+                        wirelessDevice?.let { addr ->
+                            WirelessResume.running(this, addr)
+                            // Drop Bluetooth immediately now that WiFi TCP is up, and block any BT reconnect
+                            // from the head unit for the entire duration of the WiFi session
+                            wirelessLink?.dropBluetooth()
+                            startWifiBluetoothBlocker(addr)
+                            dropCarBluetoothAsync(addr, followUpRetry = true)
+                            notifyWifiConnected(this)
+                        }
+                    }
                 }
             },
             onProblem = { problem, code ->
@@ -412,9 +420,7 @@ class AapService : Service() {
             } catch (e: Exception) {
                 EventLog.log("Session ended: $e")
             } finally {
-                // Like Android Auto: pause on disconnect, before the phone volume comes back
-                CarAudio.onDisconnected()
-                NowPlaying.pause()
+                // Audio stays on the phone: do not force-pause music when the display disconnects
                 newSession.close()
                 main.post { onSessionEnded(newSession) }
             }
@@ -452,9 +458,70 @@ class AapService : Service() {
         CarAudio.setProjection(projection)
     }
 
+    private fun dropCarBluetoothAsync(address: String, followUpRetry: Boolean = false) {
+        lastBtBlockDropMs = SystemClock.elapsedRealtime()
+        thread(name = "bt-drop") {
+            ShizukuAudio.disconnectBluetoothAudio(this, address)
+            if (followUpRetry) {
+                for (waitMs in longArrayOf(1_500L, 3_500L)) {
+                    runCatching { Thread.sleep(waitMs) }
+                    if (session == null || link != Link.NETWORK) break
+                    ShizukuAudio.disconnectBluetoothAudio(this, address)
+                }
+            }
+        }
+    }
+
+    /**
+     * Watches for any Bluetooth ACL, HFP (Calls), or A2DP (Media) connection attempt from the head unit
+     * while BetterAuto is connected over WiFi, and immediately disconnects it so Orllo never stays
+     * connected over Bluetooth during a WiFi session.
+     */
+    private fun startWifiBluetoothBlocker(address: String) {
+        stopWifiBluetoothBlocker()
+        val target = address.uppercase()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (session == null || link != Link.NETWORK) return
+                val dev = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    ?: return
+                if (!dev.address.equals(target, ignoreCase = true)) return
+                val shouldDrop = when (intent.action) {
+                    BluetoothDevice.ACTION_ACL_CONNECTED -> true
+                    BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED,
+                    BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
+                    -> {
+                        val st = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+                        st == BluetoothProfile.STATE_CONNECTED || st == BluetoothProfile.STATE_CONNECTING
+                    }
+                    else -> false
+                }
+                if (!shouldDrop) return
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBtBlockDropMs < 2_000L) return
+                EventLog.log("Wireless: blocked Bluetooth reconnect (${intent.action?.substringAfterLast('.')}) while on WiFi")
+                dropCarBluetoothAsync(target, followUpRetry = false)
+                notifyWifiConnected(this@AapService)
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+        }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        wifiBluetoothBlocker = receiver
+    }
+
+    private fun stopWifiBluetoothBlocker() {
+        wifiBluetoothBlocker?.let { runCatching { unregisterReceiver(it) } }
+        wifiBluetoothBlocker = null
+    }
+
     private fun onSessionEnded(ended: AapSession) {
         // A newer session may already have replaced this one
         if (session !== ended) return
+        stopWifiBluetoothBlocker()
         session = null
         vitals?.stop()
         vitals = null
@@ -466,12 +533,6 @@ class AapService : Service() {
         link = null
         EventLog.status = null
         CarState.reset()
-        VehicleData.onDisconnected()
-        Speech.release()
-        // The phone apps shown in the car close with it
-        PhoneAppDisplay.release()
-        // An update that waited for the car installs a while after it, unless the car is back
-        AppUpdater.afterSession(this)
         if (endedLink == Link.NETWORK && retryAfterWirelessEnd()) return
         stopSelf()
     }
@@ -492,21 +553,16 @@ class AapService : Service() {
     }
 
     override fun onDestroy() {
+        stopWifiBluetoothBlocker()
         listener?.let { runCatching { it.close() } }
         listener = null
         cancelRetry()
         cancelWireless("the service stopped")
         if (WirelessConnector.status.value == WirelessState.Connected) WirelessConnector.report(WirelessState.Idle)
         unregisterReceiver(detached)
-        CarAudio.onProjectionChanged = null
-        CarAudio.onAudioOnPhone = null
-        CarAudio.onCopyHearsNothing = null
-        CarAudio.setProjection(null)
         NowPlaying.release()
         session?.let { endSession(it) }
         session = null
-        // onSessionEnded finds no session any more and returns early: the phone apps go here
-        PhoneAppDisplay.release()
         vitals?.stop()
         vitals = null
         WirelessResume.ended(this)
@@ -526,21 +582,11 @@ class AapService : Service() {
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(NOTIFICATION_COLOR)
             .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.notification_spotify_display))
             .setOngoing(true)
             .setContentIntent(
                 PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             )
-        // Moved through Shizuku or copied with the capture consent: either way the car has the sound
-        if (CarAudio.hasProjection || CarAudio.movesAudio) {
-            builder.setContentText(getString(R.string.notification_text))
-        } else {
-            // Without capture consent (declined, or not pre-approved via ADB) offer a way to grant it later
-            val consent = PendingIntent.getActivity(
-                this, 1, Intent(this, AudioConsentActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-            )
-            builder.setContentText(getString(R.string.notification_audio_phone))
-                .addAction(Notification.Action.Builder(null, getString(R.string.action_enable_car_audio), consent).build())
-        }
         return builder.build()
     }
 
@@ -593,8 +639,46 @@ class AapService : Service() {
         /** Apart from the connection problems: the session runs, only its sound does not reach the car. */
         private const val AUDIO_PROBLEM_NOTIFICATION_ID = 3
         private const val SHIZUKU_STOPPED_NOTIFICATION_ID = 4
-        /** The blue of the app icon: the notification's car is drawn on it, as in the launcher. */
-        private const val NOTIFICATION_COLOR = 0xFF0B63CE.toInt()
+        private const val WIFI_TRIGGER_CHANNEL_ID = "wifi_trigger"
+        private const val WIFI_TRIGGER_NOTIFICATION_ID = 5
+        /** Exact text matched by Samsung Modes & Routines ("Notification received" / "Otrzymano powiadomienie"). */
+        const val WIFI_CONNECTED_KEYWORD = "WiFi connected"
+        /** The green of the app icon: the notification's car is drawn on it, as in the launcher. */
+        private const val NOTIFICATION_COLOR = 0xFF1DB954.toInt()
+
+        /**
+         * Posts a brief, silent, non-ongoing notification ("WiFi connected") so Samsung Modes & Routines
+         * ("Notification received" -> "Disconnect Bluetooth device: Orllo") can drop the head unit's
+         * Bluetooth HFP link instantly without Shizuku. Auto-dismisses after 4 seconds.
+         */
+        fun notifyWifiConnected(context: Context) {
+            runCatching {
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return
+                val channel = NotificationChannel(
+                    WIFI_TRIGGER_CHANNEL_ID,
+                    "WiFi connected (Routines)",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
+                }
+                manager.createNotificationChannel(channel)
+                // Cancel first so repeated triggers (e.g. blocked BT reconnect) always fire a fresh event
+                manager.cancel(WIFI_TRIGGER_NOTIFICATION_ID)
+                val notification = Notification.Builder(context, WIFI_TRIGGER_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setColor(NOTIFICATION_COLOR)
+                    .setContentTitle(context.getString(R.string.app_name))
+                    .setContentText(WIFI_CONNECTED_KEYWORD)
+                    .setOngoing(false)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(4_000L)
+                    .build()
+                manager.notify(WIFI_TRIGGER_NOTIFICATION_ID, notification)
+                EventLog.log("Wireless: posted \"$WIFI_CONNECTED_KEYWORD\" notification (Routines trigger)")
+            }
+        }
 
         /**
          * Tells the driver, in plain words, why the car did not connect. It outlives the session notification,

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The two blues of the theme: day focus at the top, night focus at the bottom -->
+<!-- SpotifyAuto green gradient for the launcher icon -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
@@ -14,8 +14,8 @@
                 android:endX="108"
                 android:endY="108"
                 android:type="linear">
-                <item android:offset="0" android:color="#FF0B63CE" />
-                <item android:offset="1" android:color="#FF3D8FEA" />
+                <item android:offset="0" android:color="#FF128C3D" />
+                <item android:offset="1" android:color="#FF1ED760" />
             </gradient>
         </aapt:attr>
     </path>

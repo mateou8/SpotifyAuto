@@ -27,12 +27,10 @@ class CarPreviewActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         NowPlaying.acquire(this)
-        CarNotifications.acquire(this)
     }
 
     override fun onStop() {
         NowPlaying.release()
-        CarNotifications.release()
         super.onStop()
     }
 }

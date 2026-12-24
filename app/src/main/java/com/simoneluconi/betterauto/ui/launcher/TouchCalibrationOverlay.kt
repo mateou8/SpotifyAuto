@@ -50,8 +50,7 @@ import com.simoneluconi.betterauto.ui.CarIcons
 import com.simoneluconi.betterauto.ui.CarLabel
 import com.simoneluconi.betterauto.ui.carClickable
 import com.simoneluconi.betterauto.ui.theme.LocalCarColors
-import com.simoneluconi.betterauto.ui.vehicle.WarningAmber
-import com.simoneluconi.betterauto.ui.widgets.LocalProjected
+import com.simoneluconi.betterauto.ui.theme.WarningAmber
 
 /**
  * Whether the touch calibration waits for the driver, for the launcher: Back skips it, and a knob move while the focus

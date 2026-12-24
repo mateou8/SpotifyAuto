@@ -5,6 +5,8 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,6 +26,9 @@ fun CarLabel(
     textAlign: TextAlign = TextAlign.Unspecified,
     /** Smaller text rather than an ellipsis when it does not fit, down to half the size. */
     shrinkToFit: Boolean = false,
+    fontFamily: FontFamily? = null,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    shadow: Shadow? = null,
 ) {
     BasicText(
         text = text,
@@ -32,9 +37,12 @@ fun CarLabel(
             color = color,
             fontSize = size,
             fontWeight = weight,
+            fontFamily = fontFamily ?: CarText.fontFamily,
+            letterSpacing = letterSpacing,
             lineHeight = lineHeight,
             fontFeatureSettings = if (tabularNumbers) "tnum" else null,
             textAlign = textAlign,
+            shadow = shadow,
         ),
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,

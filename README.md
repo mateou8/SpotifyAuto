@@ -1,230 +1,142 @@
-# BetterAuto
+# SpotifyAuto
 
-**A custom launcher for the car's Android Auto screen, with the Android Auto protocol written from
-scratch.**
+**A minimalist, Spotify-focused custom Android Auto car display — keeping all music and call audio strictly on your phone.**
 
-BetterAuto is an Android app that takes the place of Android Auto on the phone. When the phone is
-connected to a head unit, by cable or wirelessly, BetterAuto answers instead of Google's app, speaks the Android Auto
-protocol itself and shows its own interface on the car screen: a widget-based home designed for the
-road, with music, phone, notifications, vehicle data and voice commands.
+SpotifyAuto is a heavily customized fork of [BetterAuto](https://github.com/simoneluconi/BetterAuto) (an open-source Kotlin implementation of the Android Auto protocol). Instead of hijacking your audio or showing a cluttered launcher, SpotifyAuto turns your Android Auto screen (USB or Wireless — e.g. aftermarket portable screens like **Orllo LX AutoPlay**, OpenAuto/Crankshaft, etc.) into a clean, AMOLED-black Spotify player with live queue/playlist control, dynamic album-art colors, animated weather, call banners, and optional real Google Maps / Waze / Yanosik mirroring via Shizuku.
 
-It runs on head units that don't check the phone's certificate, such as the open-source Android Auto
-receivers [Crankshaft](https://github.com/opencardev/crankshaft) and OpenAuto. Factory head units
-built into cars want a certificate issued by Google: see [Where it works](#where-it-works). The
-project is also a fairly complete map of what it takes to replace Android Auto on the phone side.
+> **Important Disclaimer:** This is a **personal, unofficial, experimental hobby project** created for educational and personal use only. It is **not** created by, affiliated with, sponsored by, or endorsed by **Google LLC**, **Spotify AB**, **Samsung Electronics**, or the original **BetterAuto** author. **Android Auto** is a trademark of Google LLC; **Spotify** is a trademark of Spotify AB. No proprietary Google or Android Auto certificates/keys are included in this repository. Use at your own risk — provided as-is without warranty under the GNU GPL v3.0 license.
 
-> ⚠️ Personal, experimental project, not affiliated with or endorsed by Google. Android Auto is a
-> trademark of Google LLC.
+---
 
-## Download
+## Features
 
-**[⬇️ Get the latest version](https://github.com/simoneluconi/BetterAuto/releases/latest)**: open the link on
-the phone, tap `BetterAuto-x.y.z.apk` under *Assets*, and allow your browser to install apps when Android asks. Android 10 or newer.
+- **Audio stays on your phone:** Music never gets captured or routed through Android Auto (`carriesSound = false`), so you keep using your car's native Bluetooth, AUX, or phone speakers with zero screen-capture popups.
+- **Dynamic Spotify player UI:**
+  - `Archivo` typography and dynamic song-color palette extraction from album art.
+  - Smooth GPU-accelerated slide animations on track changes and skips, with zero album-cover flicker.
+  - **3-second Connect Greeting Card** displaying your Spotify profile picture, username, and a dynamic gradient extracted from your avatar.
+  - **Standby Clock** when Spotify isn't playing, showing a large clock, your local city, and animated live weather ([Open-Meteo](https://open-meteo.com/) — no API key needed).
+  - **Sleep / Awake Mode** (auto-hides transport buttons after 6 s of inactivity, wakes on touch with an accidental-skip guard).
+- **Queue & Playlists drawer:**
+  - Slide up from the bottom arrow (opens **Playlists** from standby, **Queue** while playing; auto-hides after 12 s of inactivity).
+  - View, reorder, jump to, or delete upcoming tracks in your queue.
+  - Browse your Spotify playlists in **List** or **Tiles** mode, play a playlist directly, or add individual tracks to the queue.
+- **Call Popups (Phone & Messenger / VoIP):**
+  - Clean incoming-call banner and blurred on-call card with contact photo and live timer — without popping up on your phone's screen.
+- **Optional Real Map App Mirroring (Shizuku, Android 14+):**
+  - Mirror real **Google Maps**, **Waze**, **Yanosik**, or any installed navigation app into the album cover slot or fullscreen (no built-in OSM maps).
+  - **Tap Maps** to toggle in the cover slot, **hold Maps** for fullscreen, **swipe right from the left edge** to exit fullscreen, and **swipe left from the right edge** to go back (just like Android's native gesture navigation).
+  - Built-in touch offset & scale calibration in the phone app's **Navigation** tab.
+- **Car UI Customization:**
+  - Independent scaling (70%–150%) for home screen and Queue/Playlists, max album cover toggle, sharp/round cover corners, digital vibrance & brightness sliders, custom background & Next Playing colors, and toggleable home elements.
+- **Automatic Samsung Modes & Routines Bluetooth-Drop Trigger:**
+  - Automatically posts a silent 4-second `"WiFi connected"` notification when wireless Android Auto establishes Wi-Fi (and whenever the head unit tries to reconnect over Bluetooth), letting Samsung Modes & Routines drop the head unit's Bluetooth without Shizuku.
 
-Install it once: from then on **BetterAuto updates itself** from these releases, on Wi-Fi, when no car is
-connected and the app is closed, keeping your settings (Settings › Advanced › Updates: automatic, notify only or
-off). The setup steps are in [Trying it](#trying-it).
+---
 
-## Screenshots
+## Setup Guide
 
-All taken from the car screen on the test bench. Messages, calls, calendar, car data and the smart
-home are made up (the app has a demo mode for this).
+### 1. Prerequisites
+1. **Disable the official Google Android Auto app** on your phone (or clear its defaults) so it doesn't intercept the connection before SpotifyAuto.
+2. **Install the SpotifyAuto APK** on your Android phone (Android 10+ required; Android 14+ for Shizuku map mirroring).
+3. Open **SpotifyAuto** → **Setup** and grant:
+   - **Notifications** (required for the Samsung Routines trigger and status alerts)
+   - **Notification access** (required to read Spotify playback state & call banners)
+   - **Location** (optional, for city name & local weather)
+   - **Bluetooth & Nearby Wi-Fi** (when setting up Wireless)
 
-| Home | Vehicle |
-|---|---|
-| ![Home with the music player](docs/screenshots/01_home_music.jpg) | ![Vehicle overview](docs/screenshots/17_vehicle.jpg) |
-| **Fault codes, explained** | **Voice commands** |
-| ![Fault codes](docs/screenshots/18_vehicle_diagnostics.jpg) | ![Voice: calling a contact](docs/screenshots/21_voice_calling.jpg) |
-| **Smart home** | **Arriving home** |
-| ![Smart home devices](docs/screenshots/22_smart_home.jpg) | ![Arrival buttons for the gate and the garage](docs/screenshots/23_arrival_buttons.jpg) |
-| **Widgets: calendar, favorites, clock** | **Settings** |
-| ![Home with calendar, favorites and clock](docs/screenshots/02_home_three_widgets.jpg) | ![Settings](docs/screenshots/11_settings.jpg) |
-| **Call in progress** | **Night theme** |
-| ![Call in progress](docs/screenshots/10_call_active.jpg) | ![Night theme](docs/screenshots/12_home_night.jpg) |
+### 2. TLS Certificate (for head units that verify Google's certificate)
+Open-source head units (Crankshaft / OpenAuto) work out of the box. Many factory and wireless aftermarket screens (such as **Orllo LX AutoPlay**) require an Android Auto TLS certificate:
+1. In **SpotifyAuto**, open **Phone certificate** (or **Settings → Advanced → Phone certificate**).
+2. Download the certificate and private key from [iscle/android-auto-certificates](https://github.com/iscle/android-auto-certificates/tree/main/android-auto/latest).
+3. Import both PEM files in SpotifyAuto. They are saved locally in app data and persist across updates.
 
-More in [docs/screenshots](docs/screenshots): notifications, music library, keypad, portrait and
-wide screens.
-
-## Where it works
-
-Android Auto opens every session with a TLS handshake inside the protocol. The head unit is the TLS
-client and the phone is the server, so the phone presents a certificate, and what matters is whether
-the head unit checks it.
-
-- **Head units that don't verify the phone.** Open-source Android Auto receivers built on
-  [aasdk](https://github.com/opencardev/aasdk), such as
-  [Crankshaft](https://github.com/opencardev/crankshaft) and OpenAuto, skip the check
-  (`SSL_VERIFY_NONE`), and so can other DIY receivers: BetterAuto works with them. Aftermarket radios
-  with their own Android Auto receiver might too; none has been tried yet.
-- **Factory head units**, the ones built into cars, accept phones whose certificate is issued by
-  Google's Android Auto certificate authority. BetterAuto ships with a self-signed development
-  certificate, so they refuse the connection, and the phone shows a notification explaining why.
-  If you have a certificate your car accepts, import it in the app: **Settings › Advanced › Phone
-  certificate**, picking the certificate file and its private key (PEM). It stays in the app's data, so
-  updates keep it.
-
-How the phone's certificate is loaded is described in
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#tls-certificate).
-
-## What it does
-
-Developed and tested with a Raspberry Pi 4 running Crankshaft as the head unit:
-
-- 🔌 **The Android Auto protocol, from scratch in Kotlin**: USB accessory (AOA) negotiation, or wireless
-  (Bluetooth handshake, the head unit's WiFi, TCP; auto-connect when the car comes on), framing, TLS,
-  service discovery, audio and video focus, and one class per service channel.
-- 🖥️ **The car screen is a Jetpack Compose app**, drawn on a private virtual display, encoded as
-  H.264 in hardware and streamed to the car; touch, rotary knob, joystick and steering wheel buttons
-  come back the other way.
-- 🎵 **Music player** for whatever plays on the phone (Spotify, YouTube Music, local FLAC
-  players…), with cover art, colors taken from the album, library browsing and big controls.
-- 🔊 **Car audio over the same connection**, uncompressed PCM, captured from the phone and reduced to the
-  car's format only at the very end, with dithering.
-- 🚘 **Now playing, calls and phone signal on the car's own displays** (instrument cluster, driver
-  info screen) when the car supports it.
-- 📞 **Phone**: recents, favorites, contacts with A–Z jump, keypad, and a call screen to answer,
-  hang up, mute and hold, also from the steering wheel's phone keys (call audio goes through the car's
-  Bluetooth, as with Android Auto).
-- 🔔 **Notifications** grouped by chat, with filters per app and for group chats, a quiet mode, and
-  a privacy mode that hides what they say (on Auto, only while the car reports a passenger).
-- 🚗 **Vehicle**: everything the car shares (tyre pressure, range, odometer, climate, gear, doors…),
-  fault codes explained in plain words, and an engine-light shortcut in the top bar. On VW group cars
-  the extra data of Exlap fills in what the standard Android Auto sensors leave out.
-- 🏠 **Smart home** (Home Assistant first, other services can plug in): your gates, garage doors,
-  locks, lights, scenes and scripts as big tiles with live state, one tap to act. Linking takes the
-  address and Home Assistant's own sign-in; the devices you already share with your voice assistants
-  come ticked. Arriving home (by the car's GPS, or the phone's during the drive) the gate and garage
-  buttons slide in by themselves.
-- 🗺️ **Map** in our own calm style, day and night, following the car: its own GPS when it has one,
-  otherwise the phone's (switched on only while a map is on screen), heading from the way the car
-  moves, and through tunnels an estimate from the car's speed. The road's name and number and its speed
-  limit (only where the map data states it), a zoom that widens with speed. Zoom with the knob, press to
-  come back to the car; also as a home widget. Free OpenStreetMap data, no account.
-- 🧭 **Directions** (first version): a destination sent from another app ("Share" on a place), searched on
-  the phone, picked among the recent ones or said ("take me to…"); stops on the way, reordered in the car or
-  from the phone by a passenger; spoken prompts (full, alerts only or muted); the next turn on the car's
-  instrument cluster where the car offers it. A trip broken off by switching the car off goes on at the
-  next connection. Routes come from Valhalla's public demonstration server while the routing source for
-  everyday use is chosen.
-- 🎙️ **Voice commands** through the car's microphone, recognized offline by the phone itself:
-  calls (with a cancel window before dialing), music, sections, quiet mode, reading messages.
-- 🧩 **Widget home** with up to six widgets placed as you like, in rows or columns (one big and two small,
-  two rows of which one split in half...), in the car or on the phone; landscape and portrait car screens
-  each keep their own. An app bar and a top bar arranged from the settings. Widgets: music, notifications, favorite contacts (one tap calls), a big clock with the
-  outside temperature, today's and tomorrow's events from the calendars you pick, and the weather, shown by hosting the
-  phone's own weather app widget (no weather service of ours). Sensible defaults, nothing to set up
-  unless a widget needs a permission, asked on the phone only when it is picked.
-- 🌗 **Day and night themes** following the car's lights.
-- 📐 **Any screen shape**, from 800×480 to wide dashboards and portrait displays.
-- 🌍 English and Italian, following the phone's language.
-
-Ideas for what could come next: speed camera warnings, fuel stations on the map, more smart-home
-services, a trip log.
-
-## Trying it
-
-You need an Android phone (Android 10 or newer), a head unit that doesn't verify the phone (see
-[Where it works](#where-it-works); a Raspberry Pi with
-[Crankshaft](https://github.com/opencardev/crankshaft) is the easy route) and a computer with
-[ADB](https://developer.android.com/tools/releases/platform-tools).
-
-1. **Install the APK** (see [Download](#download); each release says what changed), or build it with
-   Android Studio, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Open the app and follow its setup
-   checklist. A copy you build yourself is signed with your own key: it doesn't take the published
-   updates (Android refuses them), and moving to the published APK means uninstalling it once; import your
-   certificate again afterwards.
-2. **Disable the official Android Auto app**, otherwise it grabs the USB connection first. The
-   `adb` commands to disable and re-enable it are in
-   [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#disabling-android-auto).
-3. **Optional, only without [Shizuku](#with-shizuku-the-sound-is-moved-like-the-official-app): skip
-   the audio prompt.** Without Shizuku the sound is copied, and Android asks for that on every
-   connection; this answers once for all (with Shizuku there is no prompt to skip):
-
-   ```sh
-   adb shell appops set com.simoneluconi.betterauto PROJECT_MEDIA allow
+### 3. Connect Spotify (for Queue, Next Playing & Playlists)
+1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and create an app.
+2. Add the exact Redirect URI:
+   ```text
+   betterauto://auth/spotify
    ```
+3. Copy your **Client ID**, paste it into the **Spotify** card on SpotifyAuto's phone home screen, and tap **Sign in**.
 
-4. **Plug the phone into the head unit** and pick BetterAuto when Android asks which app to open. A
-   wireless head unit or a wireless dongle is picked in the app's *Wireless* page instead, once: from
-   then on the phone connects by itself when the car comes on.
+---
 
-## Car audio: how it works
+## Tutorial: Auto-Drop Head Unit Bluetooth with Samsung Modes & Routines (No Shizuku Needed)
 
-The official Android Auto is a system app, with permissions that let it *move* all of the phone's
-sound to the car. BetterAuto is a regular app, so by default it *copies* other apps' sound instead,
-through the screen-capture permission. It works well, with a few side effects:
+### Why is this useful?
+Wireless Android Auto screens (like **Orllo LX AutoPlay**) require Bluetooth **Calls (HFP)** to stay enabled in order to wake up and hand over Wi-Fi credentials. However, once Wi-Fi connects, keeping that Bluetooth HFP link alive causes phone calls to route through the screen instead of your phone or car stereo. Because Android 13+ blocks regular third-party apps from disconnecting another device's system Bluetooth connection without Shizuku, **Samsung Modes & Routines** can do it cleanly as a system app — surviving reboots forever!
 
-- Android shows a permission prompt on every connection (an `adb` command removes it) and a
-  screen-sharing indicator while audio goes to the car;
-- the phone's own speaker is muted while connected, since the sound is copied, not moved;
-- apps can refuse to be captured (paid video apps, and recent Spotify versions): their sound then
-  stays on the phone, with a notification saying why;
-- navigation prompts (Maps, Waze...) can't be captured at all: BetterAuto lets them play on the
-  phone, bringing its speaker back up while they speak, and lowers the music in the car meanwhile
-  (for that moment the music is heard faintly from the phone too);
-- calls go over Bluetooth, which is what Android Auto does too.
+### Step-by-step setup (Samsung One UI)
+1. Open your phone's **Settings** → **Modes and Routines** *(Polish: Ustawienia → Tryby i procedury)*.
+2. Switch to the **Routines** tab at the bottom *(Procedury / Rutyny)* — **not** the *Modes* tab — and tap **`+`** in the top-right corner to create a brand-new empty routine.
+3. Under **If** *(Jeśli)*, tap **`+`**:
+   - Select **Notification received** *(Otrzymano powiadomienie)*.
+   - Pick App: **SpotifyAuto**.
+   - Set Keyword *(Słowo kluczowe)* to:
+     ```text
+     WiFi connected
+     ```
+   - Tap **Done** *(Gotowe)*.
+4. Under **Then** *(Wtedy)*, tap **`+`**:
+   - Select **Connections** *(Połączenia)* → **Disconnect Bluetooth device** *(Rozłącz urządzenie Bluetooth)*.
+   - Pick your head unit (e.g. **Orllo**).
+   - Tap **Done** *(Gotowe)*.
+5. Under **When routine ends** *(Po zakończeniu procedury)*, make sure reverse actions are **off** so Samsung doesn't reconnect Bluetooth afterwards.
+6. Tap **Save** *(Zapisz)*.
 
-Sound quality is great: Android Auto carries uncompressed PCM (typically 48 kHz / 16-bit), better
-than Bluetooth.
+### Test it right away
+1. Connect your phone to your head unit (or any test Bluetooth device selected in the routine).
+2. Open **SpotifyAuto → Wireless**, scroll down to **Auto-drop Bluetooth (Routines)**, and tap **Test notification**.
+3. SpotifyAuto sends a silent `"WiFi connected"` notification (auto-dismisses after 4 s) and your Samsung Routine immediately disconnects the head unit's Bluetooth.
 
-### With Shizuku: the sound is moved, like the official app
+> **How it works while driving:** The millisecond SpotifyAuto finishes connecting over Wi-Fi — and any time the head unit tries to reconnect over Bluetooth during the session — SpotifyAuto fires the silent `"WiFi connected"` notification and Samsung instantly drops the Bluetooth link while your Wi-Fi car screen stays connected.
 
-If [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) is installed,
-running and BetterAuto is allowed to use it, BetterAuto moves media audio to the car the way the system
-app does (an audio policy registered through Shizuku): no permission prompt, no screen-sharing
-indicator, the phone speaker is not muted by BetterAuto (the sound simply isn't there any more), and
-apps that only block capture by regular apps play too. Navigation prompts go to the car on their own
-stream, which the car plays over the music, lowering it, as with the official app (if a car has no
-such stream, they stay on the phone and the music is lowered under them). The app's setup checklist shows whether Shizuku
-is installed, running and allowed. Without Shizuku, or if it stops, BetterAuto copies the sound as
-described above, automatically.
+---
 
-- **With the USB cable, Shizuku needs a rooted phone.** Started without root (wireless debugging),
-  Shizuku stops as soon as the phone connects to the car: switching the USB port to accessory mode
-  restarts Android's debugging service, which Shizuku runs under. BetterAuto then falls back to
-  copying. Connected wirelessly (a wireless head unit or dongle) there is no such limit.
-- Without root, Shizuku must be started again after every phone restart. Keep *Developer options*
-  and *USB debugging* on, enable *Disable adb authorization timeout* (Android 11+) and let Shizuku run
-  in the background (see the [Shizuku guide](https://shizuku.rikka.app/guide/setup/)).
+## Optional: Real Google Maps / Waze / Yanosik Mirroring (Shizuku)
 
-## Status
+Requires **Android 14+** and [Shizuku](https://shizuku.rikka.app/):
+1. Install **Shizuku** (free, no root or PC required).
+2. Enable **Wireless debugging** in Android **Developer options**.
+3. Open **Shizuku → Pairing**, pair with the 6-digit code, then go back and tap **Start**.
+4. Open **SpotifyAuto → Navigation**, tap **Allow**, and pick your preferred map app (Google Maps, Waze, Yanosik, etc.).
+5. **Car screen gestures:**
+   - **Tap Maps:** toggle mirrored map in the album cover slot
+   - **Hold Maps:** open fullscreen
+   - **Swipe right from the left edge (fullscreen):** exit fullscreen back to Spotify
+   - **Swipe left from the right edge (fullscreen or cover slot):** Go Back (sends Android Back to the map app)
 
-Tested on a Samsung Galaxy S25 Ultra (Android 17) with a Raspberry Pi 4 running Crankshaft, by cable and
-wirelessly through a wireless Android Auto dongle; also used on OnePlus (ColorOS) and Xiaomi (HyperOS) phones.
+---
 
-## How it works, in short
+## Building from Source
 
-When the phone is plugged in, or a wireless head unit calls it over Bluetooth and hands it its WiFi, the
-head unit asks it to start Android Auto. BetterAuto answers
-instead, speaks the protocol, draws its interface on a virtual screen, encodes it as video and
-streams it to the head unit, along with the audio. Touches, knob turns, button presses, sensor data
-and the microphone travel back the other way. Architecture, build, test bench and debugging tools
-are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Requires **Android Studio** (or JDK 17 + Android SDK):
 
-## License and credits
+```bash
+# Windows (PowerShell)
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+.\gradlew.bat assembleDebug
 
-The Android Auto protocol definitions come from
-[opencardev/aasdk](https://github.com/opencardev/aasdk), licensed under GPLv3, so BetterAuto is
-distributed under the GPLv3 as well: see [LICENSE](LICENSE).
+# macOS / Linux
+./gradlew assembleDebug
+```
 
-The map is drawn with [MapLibre Native](https://github.com/maplibre/maplibre-native) (BSD-2-Clause)
-from the free vector tiles of [OpenFreeMap](https://openfreemap.org) (© OpenMapTiles), with map data
-© [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL). Road names, numbers and
-speed limits come from the transportation tiles of [Overture Maps](https://overturemaps.org) (built
-from OpenStreetMap, ODbL). Routes come from [Valhalla](https://github.com/valhalla/valhalla) (MIT), on
-the public server run by [FOSSGIS e.V.](https://www.fossgis.de); places are searched with
-[Photon](https://photon.komoot.io) by komoot (OpenStreetMap data).
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-BetterAuto is built with:
+---
 
-| Part | What for | Licence |
-|---|---|---|
-| [aasdk](https://github.com/opencardev/aasdk) protocol definitions | The Android Auto messages | GPL-3.0 |
-| [MapLibre Native](https://github.com/maplibre/maplibre-native) | The map (with the components listed in its notice) | BSD-2-Clause |
-| [Protocol Buffers](https://github.com/protocolbuffers/protobuf) | Reading and writing the messages | BSD-3-Clause |
-| [Jetpack Compose, AndroidX, Media3](https://developer.android.com/jetpack/androidx) | Screens, media sessions, cover colours | Apache-2.0 |
-| [Kotlin, kotlinx.coroutines](https://kotlinlang.org) | The language and its background work | Apache-2.0 |
-| [OkHttp, Okio](https://square.github.io/okhttp/) | Internet connections | Apache-2.0 |
-| [Shizuku API](https://github.com/RikkaApps/Shizuku-API) | Moving the sound to the car | MIT |
+## Credits & Acknowledgments
 
-The app shows the same list under *Open source licences*, with the full licence texts.
+SpotifyAuto stands on the shoulders of awesome open-source projects:
+
+- **[simoneluconi/BetterAuto](https://github.com/simoneluconi/BetterAuto)** — Original author of BetterAuto and its from-scratch Kotlin Android Auto protocol, virtual display streaming, wireless handshake, and Shizuku app-display host. This project is a modified fork of BetterAuto.
+- **[iscle/android-auto-certificates](https://github.com/iscle/android-auto-certificates)** — Public Android Auto TLS certificates used with strict head units.
+- **[Shizuku](https://github.com/RikkaApps/Shizuku)** — Unprivileged ADB/shell binder bridge used for optional real map app mirroring.
+- **[Open-Meteo](https://open-meteo.com/)** — Free weather API powering the live car weather widget.
+- **[opencardev/aasdk](https://github.com/opencardev/aasdk)** — Android Auto protocol protobuf definitions (GPLv3).
+
+---
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — the same license as the upstream [BetterAuto](https://github.com/simoneluconi/BetterAuto) repository. See [LICENSE](LICENSE) for full terms.

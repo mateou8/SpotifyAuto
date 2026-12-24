@@ -152,6 +152,22 @@ object CarIcons {
     val ExitFullScreen = icon("M9 4v5H4", "M15 4v5h5", "M20 15h-5v5", "M4 15h5v5")
     /** More choices: three dots. */
     val More = icon("M5 12h.01", "M12 12h.01", "M19 12h.01")
+    /** Spotify & weather icons for the dedicated Spotify car display. */
+    val Heart = icon("M12 20.5s-7.5-4.8-9.2-9.2C1.6 8.2 3.8 5 7.2 5c2 0 3.7 1.1 4.8 2.8C13.1 6.1 14.8 5 16.8 5c3.4 0 5.6 3.2 4.4 6.3-1.7 4.4-9.2 9.2-9.2 9.2z")
+    val HeartFilled = icon(filled = listOf("M12 20.5s-7.5-4.8-9.2-9.2C1.6 8.2 3.8 5 7.2 5c2 0 3.7 1.1 4.8 2.8C13.1 6.1 14.8 5 16.8 5c3.4 0 5.6 3.2 4.4 6.3-1.7 4.4-9.2 9.2-9.2 9.2z"))
+    val Trash = icon("M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13", "M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3")
+    val Edit = icon("M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z")
+    val Refresh = icon("M21 12a9 9 0 1 1-2.64-6.36", "M21 3v6h-6")
+    val PartlyCloudy = icon(
+        "M12 3v1.5M5.6 5.6l1.1 1.1M18.4 5.6l-1.1 1.1M4 12h1.5",
+        "M9 12a3.5 3.5 0 0 1 6.6-1.5",
+        "M17.5 19H9a4 4 0 1 1 .8-7.9A5 5 0 0 1 19 13.5 3 3 0 0 1 17.5 19z",
+    )
+    val Rain = icon("M17.5 15H7a4.5 4.5 0 1 1 .9-8.9A5.5 5.5 0 0 1 18.5 9a3 3 0 0 1-1 6z", "M8 18l-1 3", "M12 18l-1 3", "M16 18l-1 3")
+    val Snow = icon("M17.5 15H7a4.5 4.5 0 1 1 .9-8.9A5.5 5.5 0 0 1 18.5 9a3 3 0 0 1-1 6z", circle(8.5f, 19f, 0.9f), circle(12.5f, 20.5f, 0.9f), circle(16f, 19f, 0.9f))
+    val Storm = icon("M17.5 15H7a4.5 4.5 0 1 1 .9-8.9A5.5 5.5 0 0 1 18.5 9a3 3 0 0 1-1 6z", "M13 15l-2 4h3l-2 4")
+    val Fog = icon("M4 10h16", "M6 14h12", "M4 18h14")
+    val Pin = icon("M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z", circle(12f, 11f, 2f))
 
     private fun roundRect(x: Float, y: Float, w: Float, h: Float, r: Float) =
         "M${x + r} ${y}h${w - 2 * r}a$r $r 0 0 1 $r ${r}v${h - 2 * r}a$r $r 0 0 1 ${-r} ${r}h${-(w - 2 * r)}a$r $r 0 0 1 ${-r} ${-r}v${-(h - 2 * r)}a$r $r 0 0 1 $r ${-r}z"

@@ -4,6 +4,7 @@ import android.content.AttributionSource
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
@@ -191,6 +192,98 @@ class AudioRouterService(private val context: Context) : IAudioRouter.Stub() {
         }.onSuccess { lastStatus = "connect asked: $it" }
             .onFailure { lastStatus = "connect not asked: ${it.cause ?: it}" }
             .getOrDefault(false)
+    }
+
+    /**
+     * Disconnects [address] from Bluetooth as the shell user (BLUETOOTH_PRIVILEGED) using the same
+     * system APIs as Android Settings -> Disconnect (`BluetoothAdapter.disconnectAllEnabledProfiles`
+     * and `BluetoothDevice.disconnect`), falling back to profile proxies only if needed.
+     * Leaves saved Android Bluetooth profile toggles intact so Wireless AA still connects next time.
+     */
+    @Suppress("MissingPermission")
+    override fun disconnectBluetoothAudio(address: String): Boolean = asShell {
+        runCatching {
+            val adapter = shellBluetooth()
+            val device = adapter.getRemoteDevice(address)
+            val notes = ArrayList<String>()
+            var disconnected = false
+
+            // 1. Primary Android 12–16 system API (exact method Android Settings -> Disconnect calls):
+            //    returns Boolean (true) on older Android or Int (0 == SUCCESS) on Android 14+.
+            runCatching {
+                val res = BluetoothAdapter::class.java
+                    .getMethod("disconnectAllEnabledProfiles", BluetoothDevice::class.java)
+                    .invoke(adapter, device)
+                val ok = res == true || res == 0
+                notes += "allProfiles=$res"
+                if (ok) disconnected = true
+            }.onFailure { e ->
+                notes += "allProfiles:err(${(e.cause ?: e).javaClass.simpleName})"
+            }
+
+            // 2. Direct BluetoothDevice.disconnect() (system API counterpart to BluetoothDevice.connect()):
+            runCatching {
+                val res = BluetoothDevice::class.java.getMethod("disconnect").invoke(device)
+                val ok = res == true || res == 0
+                notes += "dev.disconnect=$res"
+                if (ok) disconnected = true
+            }.onFailure { e ->
+                notes += "dev.disconnect:err(${(e.cause ?: e).javaClass.simpleName})"
+            }
+
+            // 3. Fallback to individual profile proxies only if direct system APIs were unavailable
+            if (!disconnected) {
+                val profiles = buildList {
+                    add(BluetoothProfile.HEADSET to "HFP")
+                    add(BluetoothProfile.A2DP to "A2DP")
+                    if (Build.VERSION.SDK_INT >= 33) add(BluetoothProfile.LE_AUDIO to "LE_AUDIO")
+                }
+                for ((profileId, label) in profiles) {
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    var boundProxy: BluetoothProfile? = null
+                    val ok = runCatching {
+                        adapter.getProfileProxy(
+                            shellContext,
+                            object : BluetoothProfile.ServiceListener {
+                                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                                    boundProxy = proxy
+                                    latch.countDown()
+                                }
+
+                                override fun onServiceDisconnected(profile: Int) {
+                                    latch.countDown()
+                                }
+                            },
+                            profileId,
+                        )
+                    }.getOrDefault(false)
+                    if (!ok || !latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        notes += "$label:timeout"
+                        continue
+                    }
+                    val proxy = boundProxy ?: continue
+                    try {
+                        val state = runCatching { proxy.getConnectionState(device) }.getOrDefault(BluetoothProfile.STATE_DISCONNECTED)
+                        if (state == BluetoothProfile.STATE_CONNECTED || state == BluetoothProfile.STATE_CONNECTING) {
+                            val res = runCatching {
+                                proxy.javaClass.getMethod("disconnect", BluetoothDevice::class.java).invoke(proxy, device)
+                            }.getOrElse { it.cause ?: it }
+                            notes += "$label=$res"
+                            if (res == true || res == 0) disconnected = true
+                        } else {
+                            notes += "$label:idle"
+                        }
+                    } finally {
+                        runCatching { adapter.closeProfileProxy(profileId, proxy) }
+                    }
+                }
+            }
+
+            lastStatus = "bt disconnect (${notes.joinToString(", ")})"
+            disconnected
+        }.onFailure {
+            lastStatus = "bt disconnect failed: ${it.cause ?: it}"
+        }.getOrDefault(false)
     }
 
     /**

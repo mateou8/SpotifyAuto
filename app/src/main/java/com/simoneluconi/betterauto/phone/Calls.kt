@@ -1,6 +1,8 @@
 package com.simoneluconi.betterauto.phone
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -8,16 +10,22 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.OutcomeReceiver
+import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.CallEndpoint
+import android.telecom.CallEndpointException
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import androidx.annotation.RequiresApi
 import android.telecom.VideoProfile
 import com.simoneluconi.betterauto.EventLog
+import com.simoneluconi.betterauto.projection.Projection
 import com.simoneluconi.betterauto.settings.LauncherSettings
 import com.simoneluconi.betterauto.settings.Section
+import com.simoneluconi.betterauto.transport.wireless.WirelessConnector
+import com.simoneluconi.betterauto.transport.wireless.WirelessState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -75,10 +83,14 @@ object Calls {
     private var appContext: Context? = null
     private var muted = false
     private var lastShown: CallInfo? = null
+    private var currentEndpoint: CallEndpoint? = null
+    private var availableEndpoints: List<CallEndpoint> = emptyList()
+    private var lastRerouteAtMs = 0L
 
     private val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             EventLog.log("Call ${call.tag()}: ${stateName(state)}")
+            if (Build.VERSION.SDK_INT >= 34) maybeRouteCarBluetoothToPhone()
             publish()
         }
 
@@ -95,6 +107,9 @@ object Calls {
     internal fun onServiceUnbound() {
         service = null
         serviceBound.value = false
+        currentEndpoint = null
+        availableEndpoints = emptyList()
+        lastRerouteAtMs = 0L
         EventLog.log("Calls: in-call service unbound")
         // Android unbinds once no call is left: nothing of them may stay on screen (a pretend call aside)
         calls.forEach { it.unregisterCallback(callback) }
@@ -107,6 +122,7 @@ object Calls {
         call.registerCallback(callback, main)
         EventLog.log("Call ${call.tag()} added: ${stateName(call.stateCompat())}, ${call.details.handle?.schemeSpecificPart?.let(::maskNumber)}")
         if (call.stateCompat() == Call.STATE_RINGING) minimized.value = false
+        if (Build.VERSION.SDK_INT >= 34) maybeRouteCarBluetoothToPhone()
         publish()
     }
 
@@ -120,11 +136,21 @@ object Calls {
     internal fun onAudioState(state: CallAudioState?) {
         muted = state?.isMuted == true
         EventLog.log("Calls: audio route ${state?.route?.let(CallAudioState::audioRouteToString)}, muted $muted")
+        if (Build.VERSION.SDK_INT < 34 && state?.route == CallAudioState.ROUTE_BLUETOOTH) {
+            rerouteLegacyBluetoothToPhone()
+        }
         publish()
     }
 
     @RequiresApi(34)
+    internal fun onAvailableEndpoints(endpoints: List<CallEndpoint>) {
+        availableEndpoints = endpoints
+        maybeRouteCarBluetoothToPhone()
+    }
+
+    @RequiresApi(34)
     internal fun onEndpoint(endpoint: CallEndpoint) {
+        currentEndpoint = endpoint
         val type = when (endpoint.endpointType) {
             CallEndpoint.TYPE_EARPIECE -> "earpiece"
             CallEndpoint.TYPE_BLUETOOTH -> "bluetooth"
@@ -133,7 +159,83 @@ object Calls {
             CallEndpoint.TYPE_STREAMING -> "streaming"
             else -> "unknown"
         }
-        EventLog.log("Calls: audio endpoint $type")
+        EventLog.log("Calls: audio endpoint $type (${endpoint.endpointName})")
+        if (endpoint.endpointType == CallEndpoint.TYPE_BLUETOOTH) {
+            maybeRouteCarBluetoothToPhone()
+        }
+    }
+
+    private fun isConnectedToCar(): Boolean =
+        Projection.active != null || WirelessConnector.status.value == WirelessState.Connected
+
+    @SuppressLint("MissingPermission")
+    private fun savedCarBluetoothName(context: Context): String? {
+        val addr = WirelessConnector.savedDevice(context) ?: return null
+        return runCatching {
+            context.getSystemService(BluetoothManager::class.java)?.adapter?.getRemoteDevice(addr)?.name
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Never allow Telecom call audio to stay on the head unit's Bluetooth (e.g. Orllo):
+     * whenever the active endpoint switches to the car's Bluetooth while connected, immediately
+     * move it back to a non-car output (wired headset / phone earpiece / speaker).
+     * Debounced by 1.2 s so it handles repeated HFP grab attempts without spamming.
+     */
+    @RequiresApi(34)
+    private fun maybeRouteCarBluetoothToPhone() {
+        val svc = service ?: return
+        val ctx = appContext ?: return
+        if (!isConnectedToCar()) return
+        val ep = currentEndpoint ?: return
+        if (ep.endpointType != CallEndpoint.TYPE_BLUETOOTH) return
+        if (primary() == null) return
+
+        val btEndpoints = availableEndpoints.filter { it.endpointType == CallEndpoint.TYPE_BLUETOOTH }
+        val carName = savedCarBluetoothName(ctx)
+        val epName = ep.endpointName.toString()
+        val matchesCar = when {
+            carName != null && (epName.equals(carName, ignoreCase = true) || epName.contains(carName, ignoreCase = true)) -> true
+            btEndpoints.size <= 1 -> true
+            else -> false
+        }
+        if (!matchesCar) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRerouteAtMs < 1_200L) return
+
+        val target = availableEndpoints.firstOrNull { it.endpointType == CallEndpoint.TYPE_WIRED_HEADSET }
+            ?: availableEndpoints.firstOrNull { it.endpointType == CallEndpoint.TYPE_EARPIECE }
+            ?: availableEndpoints.firstOrNull { it.endpointType == CallEndpoint.TYPE_SPEAKER }
+            ?: return
+
+        lastRerouteAtMs = now
+        EventLog.log("Calls: routing call audio off car Bluetooth ($epName) -> phone (${target.endpointName})")
+        svc.requestCallEndpointChange(
+            target,
+            ctx.mainExecutor,
+            object : OutcomeReceiver<Void, CallEndpointException> {
+                override fun onResult(result: Void?) {
+                    EventLog.log("Calls: call audio switched to ${target.endpointName}")
+                }
+
+                override fun onError(error: CallEndpointException) {
+                    EventLog.log("Calls: could not switch audio to phone: ${error.message}")
+                }
+            },
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun rerouteLegacyBluetoothToPhone() {
+        val svc = service ?: return
+        if (!isConnectedToCar()) return
+        if (primary() == null) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRerouteAtMs < 1_200L) return
+        lastRerouteAtMs = now
+        EventLog.log("Calls: routing call audio off car Bluetooth -> phone earpiece (legacy)")
+        runCatching { svc.setAudioRoute(CallAudioState.ROUTE_EARPIECE) }
     }
 
     internal fun onMuted(value: Boolean) {

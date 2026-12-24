@@ -79,3 +79,9 @@ enum class UiSize(val scale: Double) {
 
 /** When a phone app opens on the car's whole screen: only once chosen in its panel, as last chosen there, or always. */
 enum class AppFullscreenMode { WHEN_CHOSEN, PER_APP, ALWAYS }
+
+/** When the live map replaces the album cover on the Spotify car home screen. */
+enum class HomeMapMode { OFF, WHEN_NAVIGATING, ALWAYS }
+
+/** Last connection type used to reach the head unit, remembered to reopen the right tab on phone app start. */
+enum class ConnectType { NONE, USB, WIRELESS }

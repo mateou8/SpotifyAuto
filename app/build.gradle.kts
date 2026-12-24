@@ -127,10 +127,8 @@ dependencies {
     // Optional: with Shizuku installed and allowed, audio is moved to the car instead of copied (Apache 2.0)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
-    // Smart home: Home Assistant's HTTP login and WebSocket API (Apache 2.0)
+    // Spotify Web API & Open-Meteo HTTP client (Apache 2.0)
     implementation(libs.okhttp)
-    // The map: vector tiles drawn on the phone with our own style (BSD-2-Clause)
-    implementation(libs.maplibre.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)

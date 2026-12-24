@@ -31,7 +31,6 @@ import com.simoneluconi.betterauto.EventLog
 import com.simoneluconi.betterauto.car.CarState
 import com.simoneluconi.betterauto.car.VehicleData
 import com.simoneluconi.betterauto.car.VehicleInfo
-import com.simoneluconi.betterauto.projection.ClusterScreen
 import com.simoneluconi.betterauto.projection.Projection
 import com.simoneluconi.betterauto.settings.LauncherSettings
 import com.simoneluconi.betterauto.transport.Transport
@@ -136,9 +135,6 @@ class AapSession(
             ControlMessageType.MESSAGE_NAV_FOCUS_NOTIFICATION_VALUE -> {
                 val focus = NavFocusNotification.parseFrom(msg.payload).focusType
                 EventLog.log("Navigation focus from car: $focus")
-                // The cluster follows the focus: cars (the DHU too) grant it and never send INSTRUMENT_CLUSTER_START
-                channels.values.filterIsInstance<NavigationStatusChannel>()
-                    .forEach { it.onNavFocus(focus == NavFocusType.NAV_FOCUS_PROJECTED) }
             }
             // Flags too: a wireless dongle sends an empty message 0 right before it hangs up, not yet understood
             else -> EventLog.log(
@@ -237,11 +233,7 @@ class AapSession(
             VideoSink(it.id, sink.displayId, if (sink.hasDisplayType()) sink.displayType else null)
         }
         mainSink = CarDisplays.main(sinks)
-        val clusterOn = LauncherSettings.get(projection.context).clusterScreen.value
-        clusterSink = CarDisplays.cluster(sinks, clusterOn)
-        CarDisplays.cluster(sinks)?.let {
-            EventLog.log("Instrument cluster screen offered (channel ${it.channelId}, display ${it.displayId}): ${if (clusterOn) "drawn" else "off in the settings, left closed"}")
-        }
+        clusterSink = null
         for (service in services) {
             EventLog.log("  channel ${service.id}: ${service.kind()}")
             // Car makers' own channels (e.g. VW's Exlap): logged to find out what a car offers
@@ -268,18 +260,7 @@ class AapSession(
         !mediaSinkService.hasDisplayType() || mediaSinkService.displayType == DisplayType.DISPLAY_TYPE_MAIN
 
     private fun createChannel(service: Service): ServiceChannel? = when {
-        // The instrument cluster's screen: its own display, encoder and content, beside the main one. A frozen cluster
-        // never ends the session: its watchdog rebuilds it only
-        service.isVideoSink() && service.id == clusterSink?.channelId -> {
-            val sink = service.mediaSinkService
-            sink.videoConfigsList.forEachIndexed { i, cfg -> EventLog.log("    video config $i: ${cfg.describe()}") }
-            EventLog.log("    ${sink.displayType.name} screen, display ${sink.displayId}: the instrument cluster")
-            VideoChannel(
-                this, service.id, sink.videoConfigsList, ClusterScreen(projection.context), VideoRole.CLUSTER,
-                wireless = transport.overNetwork,
-            )
-        }
-        // Another second screen (a second cluster or auxiliary, or the cluster with the setting off): left closed
+        // Any secondary display (cluster / auxiliary): left closed in SpotifyAuto
         service.isVideoSink() && !service.isMainDisplay() -> {
             val sink = service.mediaSinkService
             sink.videoConfigsList.forEachIndexed { i, cfg -> EventLog.log("    video config $i: ${cfg.describe()}") }
@@ -290,13 +271,8 @@ class AapSession(
             CarDisplays.inputTarget(service.inputSourceService.displayId, mainSink, clusterSink) != InputTarget.MAIN -> {
             val input = service.inputSourceService
             val keys = input.keycodesSupportedList
-            if (CarDisplays.inputTarget(input.displayId, mainSink, clusterSink) == InputTarget.CLUSTER) {
-                EventLog.log("    input for the instrument cluster (display ${input.displayId}), keys: ${keys.joinToString()}")
-                ClusterInputChannel(this, service.id, keys)
-            } else {
-                EventLog.log("    input for display ${input.displayId} (not the main screen), keys: ${keys.joinToString()}: left closed")
-                null
-            }
+            EventLog.log("    input for display ${input.displayId} (not the main screen), keys: ${keys.joinToString()}: left closed")
+            null
         }
         service.isVideoSink() -> {
             service.mediaSinkService.videoConfigsList.forEachIndexed { i, cfg ->
@@ -309,32 +285,19 @@ class AapSession(
                 wireless = transport.overNetwork,
             )
         }
-        // Music, and navigation prompts on their own stream so the car lowers the rest under them
+        // Spotify-only display mode: keep audio on the phone. We still open the head unit's audio
+        // sink channel and finish SETUP/CONFIG so the car protocol stays happy, but carriesSound = false
+        // means we never capture phone audio, never mute the phone, and never request car audio focus.
         service.hasMediaSinkService() &&
             service.mediaSinkService.audioType in OpenedAudio &&
             service.mediaSinkService.audioConfigsCount > 0 -> {
             val sink = service.mediaSinkService
             val type = sink.audioType
-            EventLog.log(
-                "    audio type ${if (sink.hasAudioType()) type.name else "not given"}, while in a call " +
-                    "${if (sink.hasAvailableWhileInCall()) sink.availableWhileInCall else "not given"}" +
-                    if (sink.hasDisplayId()) ", display ${sink.displayId}" else ""
-            )
-            service.mediaSinkService.audioConfigsList.forEachIndexed { i, cfg ->
-                EventLog.log("    audio config $i: ${cfg.samplingRate} Hz ${cfg.numberOfBits}-bit ${cfg.numberOfChannels}ch")
-            }
-            // Which one of its kind carries the sound: chosen with all of them in view, see onServiceDiscovery
-            val carries = service.id == (if (type == AudioStreamType.AUDIO_STREAM_MEDIA) mediaCarrier else guidanceCarrier)
+            EventLog.log("    audio sink ${type.name}: opened idle (music stays on phone)")
             AudioSinkChannel(
                 this, service.id, service.mediaSinkService.audioConfigsList, type, audioFocus,
-                carriesSound = carries, overNetwork = transport.overNetwork,
-            ).also {
-                if (carries) {
-                    if (type == AudioStreamType.AUDIO_STREAM_MEDIA) audioSink = it else guidanceSink = it
-                } else {
-                    EventLog.log("    another one of its kind: opened, left unused")
-                }
-            }
+                carriesSound = false, overNetwork = transport.overNetwork,
+            )
         }
         service.hasInputSourceService() -> {
             val touchscreen = service.inputSourceService.touchscreenList.firstOrNull()
@@ -360,21 +323,12 @@ class AapSession(
             )
         }
         service.hasMediaPlaybackService() -> MediaStatusChannel(this, service.id)
-        service.hasMediaSourceService() -> {
-            val mic = service.mediaSourceService
-            EventLog.log("    microphone: ${if (mic.hasAudioConfig()) "${mic.audioConfig.samplingRate} Hz ${mic.audioConfig.numberOfBits}-bit ${mic.audioConfig.numberOfChannels}ch" else "no config"}")
-            MicrophoneChannel(this, service.id, if (mic.hasAudioConfig()) mic.audioConfig else null, ::voiceSession)
-        }
         service.hasSensorSourceService() -> {
             val sensors = service.sensorSourceService.sensorsList.map { it.sensorType }
             EventLog.log("    sensors: ${sensors.joinToString()}")
             SensorChannel(this, service.id, sensors)
         }
-        service.hasVendorExtensionService() -> VendorExtensionChannel(this, service.id, service.vendorExtensionService.name)
         service.hasBluetoothService() -> BluetoothChannel(this, service.id, service.bluetoothService, projection.context)
-        service.hasPhoneStatusService() -> PhoneStatusChannel(this, service.id, projection.context)
-        service.hasNavigationStatusService() ->
-            NavigationStatusChannel(this, service.id, service.navigationStatusService, projection.context, ::requestNavFocus)
         else -> null
     }
 

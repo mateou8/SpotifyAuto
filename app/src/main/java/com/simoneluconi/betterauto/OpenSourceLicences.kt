@@ -35,8 +35,8 @@ private class OpenSourcePart(
 )
 
 private val Software = listOf(
+    OpenSourcePart("BetterAuto", R.string.licences_source_desc, "GPL-3.0", "https://github.com/simoneluconi/BetterAuto"),
     OpenSourcePart("aasdk", R.string.licences_aasdk, "GPL-3.0", "https://github.com/opencardev/aasdk"),
-    OpenSourcePart("MapLibre Native", R.string.licences_maplibre, "BSD-2-Clause", "https://github.com/maplibre/maplibre-native", R.raw.licence_maplibre),
     OpenSourcePart("Protocol Buffers", R.string.licences_protobuf, "BSD-3-Clause", "https://github.com/protocolbuffers/protobuf", R.raw.licence_protobuf),
     OpenSourcePart("Jetpack Compose, AndroidX, Media3", R.string.licences_androidx, "Apache-2.0", "https://developer.android.com/jetpack/androidx", R.raw.licence_apache_2_0),
     OpenSourcePart("Kotlin, kotlinx.coroutines", R.string.licences_kotlin, "Apache-2.0", "https://kotlinlang.org", R.raw.licence_apache_2_0),
@@ -45,11 +45,7 @@ private val Software = listOf(
 )
 
 private val DataAndServices = listOf(
-    OpenSourcePart("OpenStreetMap", R.string.licences_osm, "ODbL", "https://www.openstreetmap.org/copyright"),
-    OpenSourcePart("OpenFreeMap, OpenMapTiles", R.string.licences_openfreemap, "© OpenMapTiles", "https://openfreemap.org"),
-    OpenSourcePart("Overture Maps", R.string.licences_overture, "ODbL", "https://overturemaps.org"),
-    OpenSourcePart("Valhalla", R.string.licences_valhalla, "MIT", "https://github.com/valhalla/valhalla"),
-    OpenSourcePart("Photon (komoot)", R.string.licences_photon, "Apache-2.0", "https://photon.komoot.io"),
+    OpenSourcePart("Open-Meteo", R.string.home_subtitle, "CC-BY-4.0", "https://open-meteo.com/"),
 )
 
 /** The phone app's licences page; a part's full licence opens over it, Back closes it. */

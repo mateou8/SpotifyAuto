@@ -10,6 +10,7 @@ import aap_protobuf.service.bluetooth.message.BluetoothPairingResponseOuterClass
 import aap_protobuf.shared.MessageStatusOuterClass.MessageStatus
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
@@ -20,12 +21,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.content.edit
 import com.simoneluconi.betterauto.EventLog
 import com.simoneluconi.betterauto.audio.CarAudio
 import com.simoneluconi.betterauto.audio.ShizukuAudio
+import com.simoneluconi.betterauto.transport.wireless.WirelessConnector
 
 /**
  * The car's Bluetooth, for calls: like Android Auto, the phone pairs itself with the head unit so that
@@ -69,59 +72,82 @@ class BluetoothChannel(
 
     private val adapter get() = context.getSystemService(BluetoothManager::class.java)?.adapter
 
-    override fun onOpened() {
-        if (Build.VERSION.SDK_INT >= 31 && context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            EventLog.log("Bluetooth: no permission to see the phone's pairings, the car's pairing is left as it is")
-            return
-        }
-        // The phone's address comes from the shell service when there is one: a binder call, off this thread
-        channelThread("aap-bluetooth") {
-            val pairedHere = isPaired()
-            EventLog.log("Bluetooth: car at ${masked(carAddress)}, ${if (pairedHere) "already paired" else "not paired yet"}")
-            val method = service.supportedPairingMethodsList.let { offered ->
-                PREFERRED.firstOrNull { it in offered } ?: offered.firstOrNull() ?: BluetoothPairingMethod.BLUETOOTH_PAIRING_PIN
-            }
-            // Remembered from the last time Shizuku told it: with the placeholder the car does not find the
-            // phone among its pairings, says "not paired" and leaves it off its calls
-            val phoneAddress = ShizukuAudio.bluetoothAddress(context)
-                ?.also { address -> prefs().edit { putString(KEY_PHONE_ADDRESS, address) } }
-                ?: runCatching { adapter?.address }.getOrNull()?.takeIf { it != PLACEHOLDER_ADDRESS }
-                ?: prefs().getString(KEY_PHONE_ADDRESS, null)
-                ?: PLACEHOLDER_ADDRESS
-            send(
-                BluetoothMessageId.BLUETOOTH_MESSAGE_PAIRING_REQUEST_VALUE,
-                BluetoothPairingRequest.newBuilder().setPhoneAddress(phoneAddress).setPairingMethod(method).build(),
-            )
+    @Volatile
+    private var lastDisconnectAtMs = 0L
+
+    private fun targetAddresses(): List<String> {
+        val saved = WirelessConnector.savedDevice(context)?.trim()?.uppercase()
+        // AapService already drops & watches the saved wireless Bluetooth address on WiFi connect;
+        // only disconnect carAddress here if the head unit advertises a distinct Bluetooth MAC.
+        return buildList {
+            val car = carAddress.trim().uppercase()
+            if (car.isNotBlank() && car != saved) add(car)
+            else if (saved == null && car.isNotBlank()) add(car)
         }
     }
 
+    override fun onOpened() {
+        // Phone-only audio mode: never pair or force-connect Bluetooth HFP/A2DP to the head unit.
+        // Instead, actively disconnect ONLY the head unit's Bluetooth audio profiles (HFP Calls + A2DP Media)
+        // via Shizuku so NO audio at all routes to Orllo over Bluetooth while Wireless AA stays up over WiFi!
+        val targets = targetAddresses()
+        EventLog.log("Bluetooth: phone-only audio mode — disconnecting car BT audio profiles (${targets.joinToString { masked(it) }})")
+        watchAudioProfiles(targets)
+        disconnectAudioProfiles(targets, followUpRetry = true)
+    }
+
     override fun onChannelMessage(msg: AapMessage) {
-        when (msg.id) {
-            BluetoothMessageId.BLUETOOTH_MESSAGE_PAIRING_RESPONSE_VALUE -> {
-                val response = BluetoothPairingResponse.parseFrom(msg.payload)
-                EventLog.log("Bluetooth: pairing response ${response.status}, car says ${if (response.alreadyPaired) "already paired" else "not paired"}")
-                // Paired on both sides, the car connects the phone for calls by itself; after a drop it sometimes
-                // does not, and the phone then stays off the car's calls: connected from here if still not
-                if (response.status == MessageStatus.STATUS_SUCCESS && response.alreadyPaired && isPaired()) {
-                    watchCalls()
-                    connectIfIdle()
+        EventLog.log("Bluetooth: ignored message ${msg.id} (${msg.payload.size} bytes) in phone-only audio mode")
+    }
+
+    private fun disconnectAudioProfiles(targets: List<String>, followUpRetry: Boolean = false) {
+        if (targets.isEmpty() || closed) return
+        lastDisconnectAtMs = SystemClock.elapsedRealtime()
+        channelThread("aap-bt-audio-off") {
+            for (addr in targets) {
+                if (closed) return@channelThread
+                ShizukuAudio.disconnectBluetoothAudio(context, addr)
+            }
+            if (followUpRetry && !closed) {
+                // Head units often bring HFP/A2DP up 1-3 seconds after wireless bootstrap; sweep once more
+                try {
+                    Thread.sleep(3_000L)
+                } catch (_: InterruptedException) {
+                    return@channelThread
                 }
-                if (response.status == MessageStatus.STATUS_SUCCESS && !response.alreadyPaired && !isPaired()) {
-                    if (failedRecently()) {
-                        EventLog.log("Bluetooth: pairing with this car failed or was declined lately, not asking again yet")
-                    } else {
-                        startPairing()
-                    }
+                for (addr in targets) {
+                    if (closed) return@channelThread
+                    ShizukuAudio.disconnectBluetoothAudio(context, addr)
                 }
             }
-            BluetoothMessageId.BLUETOOTH_MESSAGE_AUTHENTICATION_DATA_VALUE -> {
-                val data = BluetoothAuthenticationData.parseFrom(msg.payload)
-                EventLog.log("Bluetooth: the car sent its pairing code (${data.pairingMethod})")
-                carCode = data.authData
-                answer()
-            }
-            else -> EventLog.log("Bluetooth: unhandled message ${msg.id} (${msg.payload.size} bytes)")
         }
+    }
+
+    /** If the head unit reconnects HFP (Calls) or A2DP (Media) mid-session, drop the audio profile again right away. */
+    private fun watchAudioProfiles(targets: List<String>) {
+        if (callsWatcher != null || targets.isEmpty()) return
+        val targetSet = targets.toSet()
+        val watcher = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (closed) return
+                val about = deviceOf(intent) ?: return
+                val addr = about.address?.uppercase() ?: return
+                if (addr !in targetSet) return
+                val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+                if (state == BluetoothProfile.STATE_CONNECTED) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastDisconnectAtMs < 3_000L) return
+                    EventLog.log("Bluetooth: car reconnected audio profile (${intent.action?.substringAfterLast('.')}), disconnecting again")
+                    disconnectAudioProfiles(listOf(addr), followUpRetry = false)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, watcher, filter, ContextCompat.RECEIVER_EXPORTED)
+        callsWatcher = watcher
     }
 
     /**

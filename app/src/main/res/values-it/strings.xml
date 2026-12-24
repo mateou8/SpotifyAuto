@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">BetterAuto</string>
+    <string name="app_name">SpotifyAuto</string>
     <string name="notification_channel">Connessione autoradio</string>
     <string name="notification_text">Sessione Android Auto attiva</string>
     <string name="problem_channel">Problemi di connessione</string>

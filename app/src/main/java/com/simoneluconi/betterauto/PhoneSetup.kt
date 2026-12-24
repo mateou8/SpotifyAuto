@@ -79,20 +79,77 @@ internal fun rememberSteps(): List<Step> {
     // After "Don't ask again" these open the app's system settings instead
     val ask = rememberPermissionRequest { resumes++ }
 
-    // Shizuku starting, stopping or answering the permission request also changes its step
-    val shizukuChanges by ShizukuAudio.changes.collectAsStateWithLifecycle()
-    val steps = remember(resumes, shizukuChanges) {
+    val steps = remember(resumes) {
         listOf(
             notificationsStep(context) { ask(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) },
             mediaStep(context),
-            audioStep(context) { ask(arrayOf(Manifest.permission.RECORD_AUDIO)) },
-            phoneStep(context) { ask(PhonePermissions) },
-            voiceStep(context),
+            locationStep(context) {
+                ask(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+            },
             androidAutoStep(context),
-            shizukuStep(context),
         )
     }
     return steps
+}
+
+internal fun shizukuMapsStep(context: Context): Step {
+    val title = "Real Google Maps (Shizuku)"
+    val purpose = "Mirrors the real Google Maps app onto your car screen (even with your phone locked). Spotify audio still stays on your phone."
+    return when (ShizukuAudio.state(context)) {
+        ShizukuAudio.State.NOT_INSTALLED -> Step(
+            CarIcons.Map,
+            title,
+            "$purpose\nInstall the free Shizuku app once, pair it via Wireless debugging, and tap Start.",
+            StepState.OPTIONAL,
+            action = context.getString(R.string.action_get_shizuku),
+            onAction = {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuAudio.PLAY_STORE)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            },
+        )
+        ShizukuAudio.State.NOT_RUNNING -> Step(
+            CarIcons.Map,
+            title,
+            "$purpose\nShizuku is installed — open it and tap Start (via Wireless debugging).",
+            StepState.OPTIONAL,
+            action = context.getString(R.string.action_open_shizuku),
+            onAction = {
+                ShizukuAudio.launchIntent(context)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            },
+        )
+        ShizukuAudio.State.NOT_ALLOWED -> Step(
+            CarIcons.Map,
+            title,
+            "$purpose\nShizuku is running — tap Allow so BetterAuto can mirror Google Maps.",
+            StepState.OPTIONAL,
+            action = context.getString(R.string.action_allow),
+            onAction = ShizukuAudio::requestPermission,
+        )
+        ShizukuAudio.State.READY -> Step(
+            CarIcons.Map,
+            title,
+            "$purpose\nReady! Tap Maps on the car screen anytime to mirror real Google Maps.",
+            StepState.DONE,
+            link = context.getString(R.string.action_open_shizuku),
+            onLink = {
+                ShizukuAudio.launchIntent(context)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            },
+        )
+    }
+}
+
+internal fun locationStep(context: Context, request: () -> Unit): Step {
+    val granted = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    return Step(
+        icon = CarIcons.Pin,
+        title = "Weather & local city",
+        text = "Used only while the car screen is active to show your local city and live weather on the right.",
+        state = if (granted) StepState.DONE else StepState.OPTIONAL,
+        action = if (granted) null else context.getString(R.string.action_allow),
+        onAction = request,
+        link = if (granted) context.getString(R.string.step_change_in_settings) else null,
+        onLink = { openAppSettings(context) },
+    )
 }
 
 @Composable
